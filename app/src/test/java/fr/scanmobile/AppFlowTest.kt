@@ -157,6 +157,20 @@ class AppFlowTest {
         assertEquals(3, vm.pages.size)
         assertTrue(vm.pages.none { it.id == deleted })
 
+        // --- Insertion de 2 pages oubliées après la page 1 ---
+        val first = vm.pages[0].id
+        val second = vm.pages[1].id
+        vm.insertAfter(first)
+        vm.onScanResult(listOf(resourceToFile("sheet.jpg"), resourceToFile("sheet.jpg")))
+        waitUntil("insertion") { vm.pages.size == 5 && vm.busy == null }
+        assertEquals(first, vm.pages[0].id)
+        assertEquals(second, vm.pages[3].id)
+        vm.goTo(Screen.PageView(1))
+        shot("04b-page-inseree")
+        vm.deletePage(vm.pages[1].id)
+        vm.deletePage(vm.pages[1].id)
+        assertEquals(3, vm.pages.size)
+
         // --- Écran d'envoi ---
         vm.goTo(Screen.Editor)
         compose.onNodeWithText("Terminer").performClick()
@@ -170,7 +184,7 @@ class AppFlowTest {
             waitUntil("estimation $m") { vm.estimate.mode == m && vm.estimate.complete }
             println("Estimation ${m.label} pour 3 pages : ${MainViewModel.formatSize(vm.estimate.bytes)}")
         }
-        vm.selectMode(QualityMode.GRIS)
+        vm.selectMode(QualityMode.COULEUR)
         waitUntil("estimation") { vm.estimate.complete }
         shot("05-envoi")
 

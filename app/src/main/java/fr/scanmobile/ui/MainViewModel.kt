@@ -66,6 +66,7 @@ data class UiMessage(val text: String, val actionLabel: String? = null, val acti
 private sealed interface ScanTarget {
     data object Append : ScanTarget
     data class Replace(val pageId: String) : ScanTarget
+    data class InsertAfter(val pageId: String) : ScanTarget
 }
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -165,6 +166,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         eventChannel.trySend(UiEvent.LaunchScanner(1))
     }
 
+    /** Scanne des pages oubliées et les place juste après [pageId]. */
+    fun insertAfter(pageId: String) {
+        scanTarget = ScanTarget.InsertAfter(pageId)
+        eventChannel.trySend(UiEvent.LaunchScanner(null))
+    }
+
     fun onScanResult(uris: List<Uri>) {
         val target = scanTarget
         scanTarget = ScanTarget.Append
@@ -187,6 +194,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             updatePages(pages.take(idx) + imported + pages.drop(idx + 1))
                             dropFile(old)
                             notify("Page ${idx + 1} remplacée")
+                        }
+                    }
+                    is ScanTarget.InsertAfter -> {
+                        val idx = pages.indexOfFirst { it.id == target.pageId }
+                        if (idx < 0) {
+                            updatePages(pages + imported)
+                        } else {
+                            updatePages(pages.take(idx + 1) + imported + pages.drop(idx + 1))
+                            val n = imported.size
+                            notify(
+                                if (n == 1) "1 page insérée après la page ${idx + 1}"
+                                else "$n pages insérées après la page ${idx + 1}",
+                            )
                         }
                     }
                 }

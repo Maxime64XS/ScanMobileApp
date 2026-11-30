@@ -60,6 +60,20 @@ class PdfAndImageTest {
     }
 
     @Test
+    fun colorFlattenKeepsBlueInkAndWhitensPaper() {
+        val w = 400
+        val h = 560
+        val out = ImageOps.flattenColor(fakeSheet(w, h), w, h)
+        fun rgb(i: Int) = Triple((out[i] shr 16) and 0xFF, (out[i] shr 8) and 0xFF, out[i] and 0xFF)
+        // Papier dans l'ombre → blanc
+        val (pr, pg, pb) = rgb(300 * w + 395)
+        assertTrue("papier : $pr,$pg,$pb", pr > 235 && pg > 235 && pb > 235)
+        // Encre bleue → reste bleue (bleu nettement au-dessus du rouge)
+        val (ir, _, ib) = rgb((560 / 22) * w + 200)
+        assertTrue("encre : $ir,$ib", ib > ir + 40)
+    }
+
+    @Test
     fun levelsWhitenPaper() {
         val lum = ImageOps.luminance(fakeSheet(200, 280))
         val (black, white) = ImageOps.levels(lum)

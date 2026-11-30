@@ -107,7 +107,7 @@ fun EditorScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
                 .padding(padding),
         ) {
             Text(
-                "Appui long puis glisser pour changer l'ordre · Touche une page pour la tourner, la rogner, la remplacer ou la supprimer",
+                "Appui long puis glisser pour changer l'ordre · Touche une page pour la tourner, la rogner, insérer des pages oubliées après elle, la remplacer ou la supprimer",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -189,9 +189,10 @@ fun PageViewScreen(vm: MainViewModel, snackbar: SnackbarHostState, startIndex: I
                         .padding(vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
-                    ToolButton(Icons.Default.Refresh, "Tourner ←", mirror = true) { vm.rotatePage(current.id, -90) }
-                    ToolButton(Icons.Default.Refresh, "Tourner →") { vm.rotatePage(current.id, 90) }
+                    ToolButton(Icons.Default.Refresh, "Tourner\n←", mirror = true) { vm.rotatePage(current.id, -90) }
+                    ToolButton(Icons.Default.Refresh, "Tourner\n→") { vm.rotatePage(current.id, 90) }
                     ToolButton(AppIcons.Crop, "Rogner") { vm.goTo(Screen.Crop(current.id)) }
+                    ToolButton(Icons.Default.Add, "Insérer\naprès") { vm.insertAfter(current.id) }
                     ToolButton(AppIcons.Camera, "Remplacer") { vm.replacePage(current.id) }
                     ToolButton(Icons.Default.Delete, "Supprimer") { vm.deletePage(current.id) }
                 }
@@ -222,7 +223,7 @@ fun PageViewScreen(vm: MainViewModel, snackbar: SnackbarHostState, startIndex: I
 
 @Composable
 private fun ToolButton(icon: ImageVector, label: String, mirror: Boolean = false, onClick: () -> Unit) {
-    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)) {
+    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(icon, contentDescription = null, modifier = if (mirror) Modifier.scale(scaleX = -1f, scaleY = 1f) else Modifier)
             Text(label, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)

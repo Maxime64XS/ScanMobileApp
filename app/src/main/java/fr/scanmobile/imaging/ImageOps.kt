@@ -22,9 +22,9 @@ object ImageOps {
     /**
      * Supprime les ombres : estime la luminosité du papier zone par zone (carrés de ~1/48 de page,
      * en prenant le plus clair de chaque zone, puis lissé), et divise chaque pixel par ce fond.
-     * Le papier devient uniformément blanc, l'encre garde son contraste.
+     * Renvoie la luminosité estimée du papier pour chaque pixel.
      */
-    fun flattenBackground(lum: IntArray, width: Int, height: Int): IntArray {
+    fun backgroundMap(lum: IntArray, width: Int, height: Int): FloatArray {
         val block = maxOf(16, maxOf(width, height) / 48)
         val gw = (width + block - 1) / block
         val gh = (height + block - 1) / block
@@ -55,7 +55,7 @@ object ImageOps {
         grid = dilate(grid, gw, gh)
         repeat(2) { grid = boxBlur(grid, gw, gh) }
 
-        val out = IntArray(lum.size)
+        val out = FloatArray(lum.size)
         for (y in 0 until height) {
             val fy = ((y + 0.5f) / block - 0.5f).coerceIn(0f, (gh - 1).toFloat())
             val y1 = fy.toInt()
@@ -68,12 +68,34 @@ object ImageOps {
                 val wx = fx - x1
                 val top = grid[y1 * gw + x1] * (1 - wx) + grid[y1 * gw + x2] * wx
                 val bottom = grid[y2 * gw + x1] * (1 - wx) + grid[y2 * gw + x2] * wx
-                val bg = top * (1 - wy) + bottom * wy
-                val i = y * width + x
-                out[i] = (lum[i] * 255f / bg).toInt().coerceIn(0, 255)
+                out[y * width + x] = top * (1 - wy) + bottom * wy
             }
         }
         return out
+    }
+
+    /** Version gris : luminance divisée par le fond du papier. */
+    fun flattenBackground(lum: IntArray, width: Int, height: Int): IntArray {
+        val bg = backgroundMap(lum, width, height)
+        return IntArray(lum.size) { i -> (lum[i] * 255f / bg[i]).toInt().coerceIn(0, 255) }
+    }
+
+    /**
+     * Version couleur : chaque canal est divisé par le fond du papier (ombres supprimées,
+     * papier blanc), puis le contraste est légèrement renforcé. Les couleurs des stylos restent.
+     */
+    fun flattenColor(argb: IntArray, width: Int, height: Int): IntArray {
+        val lum = luminance(argb)
+        val bg = backgroundMap(lum, width, height)
+        val flatLum = IntArray(lum.size) { i -> (lum[i] * 255f / bg[i]).toInt().coerceIn(0, 255) }
+        val (black, white) = levels(flatLum)
+        val scale = 255f / (white - black)
+        return IntArray(argb.size) { i ->
+            val c = argb[i]
+            val k = 255f / bg[i]
+            fun ch(v: Int) = (((v * k) - black) * scale).toInt().coerceIn(0, 255)
+            (0xFF shl 24) or (ch((c shr 16) and 0xFF) shl 16) or (ch((c shr 8) and 0xFF) shl 8) or ch(c and 0xFF)
+        }
     }
 
     private fun dilate(g: IntArray, w: Int, h: Int) = IntArray(g.size) { i ->

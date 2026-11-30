@@ -14,12 +14,13 @@ Appli Android perso pour **scanner des feuilles, les ranger, et envoyer le PDF d
   - tourner à gauche ou à droite ;
   - rogner : déplacer les 4 coins sur les bords de la feuille, avec une loupe pour viser juste et correction de la perspective ;
   - remplacer : re-scanner une page ratée, qui prend la place de l'ancienne ;
+  - **insérer des pages oubliées** juste après la page affichée ;
   - supprimer, avec « Annuler » juste après ;
-  - ajouter des pages au document en cours.
+  - ajouter des pages à la fin du document.
 - **Nom du PDF** avant l'envoi, avec un **sous-dossier** facultatif (ex. `Cours/Maths`). Les dossiers déjà présents sur le PC sont proposés en raccourci, et le dossier est créé s'il n'existe pas.
 - **Compression**, adaptée aux feuilles écrites à la main :
-  - **Gris** (par défaut) : le papier devient blanc uniforme, ombres comprises. Bon compromis.
-  - **Couleur** : garde les stylos de couleur.
+  - **Couleur** (par défaut) : garde les stylos de couleur, avec le papier blanchi et les ombres supprimées.
+  - **Gris** : un peu plus léger, papier blanc uniforme.
   - **Noir & blanc** : le plus léger, quelques dizaines de ko par page.
 
   La taille exacte du PDF s'affiche avant l'envoi.

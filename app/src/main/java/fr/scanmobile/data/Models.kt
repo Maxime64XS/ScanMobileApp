@@ -7,7 +7,7 @@ enum class QualityMode(
     val longSide: Int,
     val jpegQuality: Int,
 ) {
-    COULEUR("Couleur", "Garde les stylos de couleur", 1800, 65),
+    COULEUR("Couleur", "Stylos de couleur gardés, papier blanchi", 1800, 65),
     GRIS("Gris", "Bon compromis, papier bien blanc", 1800, 60),
     NOIR_BLANC("Noir & blanc", "Le plus léger, idéal à l'encre", 2400, 0),
 }

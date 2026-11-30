@@ -27,7 +27,7 @@ class SettingsStore(context: Context) {
     var qualityMode: QualityMode
         get() = prefs.getString("mode", null)
             ?.let { name -> QualityMode.entries.firstOrNull { it.name == name } }
-            ?: QualityMode.GRIS
+            ?: QualityMode.COULEUR
         set(value) = prefs.edit { putString("mode", value.name) }
 
     /** Sous-dossiers utilisés récemment (le plus récent en premier). */

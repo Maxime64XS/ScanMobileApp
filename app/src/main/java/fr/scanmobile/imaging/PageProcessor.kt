@@ -97,8 +97,12 @@ class PageProcessor(private val cacheDir: File, private val scope: CoroutineScop
         val data: ByteArray
         when (mode) {
             QualityMode.COULEUR -> {
+                val px = IntArray(w * h)
+                bitmap.getPixels(px, 0, w, 0, 0, w, h)
+                val color = Bitmap.createBitmap(ImageOps.flattenColor(px, w, h), w, h, Bitmap.Config.ARGB_8888)
                 kind = ImageKind.JPEG
-                data = bitmap.toJpeg(mode.jpegQuality)
+                data = color.toJpeg(mode.jpegQuality)
+                color.recycle()
             }
             QualityMode.GRIS -> {
                 val lum = ImageOps.flattenBackground(bitmap.luminance(), w, h)
