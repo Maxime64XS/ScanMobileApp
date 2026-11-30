@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Feuille -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,28 L60,28 L72,40 L72,80 L34,80 Z" />
+    <!-- Coin plié -->
+    <path
+        android:fillColor="#B9D0EE"
+        android:pathData="M60,28 L72,40 L60,40 Z" />
+    <!-- Lignes d'écriture -->
+    <path
+        android:fillColor="#1E5AA8"
+        android:pathData="M40,48 L64,48 L64,51 L40,51 Z M40,56 L66,56 L66,59 L40,59 Z M40,64 L58,64 L58,67 L40,67 Z" />
+    <!-- Flèche -->
+    <path
+        android:fillColor="#FFC93C"
+        android:pathData="M62,66 L74,66 L74,60 L86,71 L74,82 L74,76 L62,76 Z" />
+</vector>

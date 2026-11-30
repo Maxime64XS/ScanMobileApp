@@ -1,0 +1,46 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Tests
+        env:
+          LC_ALL: C.UTF-8
+        run: ./gradlew testDebugUnitTest --console=plain
+
+      - name: Construction de l'APK
+        run: |
+          ./gradlew assembleRelease --console=plain
+          cp app/build/outputs/apk/release/app-release.apk "ScanMobile-1.0.${{ github.run_number }}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ScanMobile-apk
+          path: ScanMobile-*.apk
+
+      # Publie l'APK dans « Releases » : téléchargeable directement depuis le téléphone
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: ScanMobile 1.0.${{ github.run_number }}
+          body: APK à installer sur le téléphone (voir le README).
+          files: ScanMobile-*.apk
+          make_latest: true
