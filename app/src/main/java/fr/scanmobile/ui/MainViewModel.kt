@@ -274,8 +274,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Action de l'utilisateur : jette le brouillon (et annule un envoi en cours). */
     fun discardDraft() {
         sendJob?.cancel()
+        clearDraft()
+    }
+
+    private fun clearDraft() {
         warmJob?.cancel()
         processor.clear()
         session.clear()
@@ -457,8 +462,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Fin normale (PDF envoyé, partagé ou gardé pour plus tard) : libère le brouillon. */
     private fun finishDraft() {
-        discardDraft()
+        clearDraft()
         screen = Screen.Home
     }
 
