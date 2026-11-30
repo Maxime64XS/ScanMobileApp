@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Pour retrouver le nom et l'icône des applis de partage (ex. Lien avec Windows) -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="application/pdf" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -22,6 +27,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Reçoit l'appli choisie dans le menu de partage, pour la proposer en un appui ensuite -->
+        <receiver
+            android:name=".share.ChosenTargetReceiver"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

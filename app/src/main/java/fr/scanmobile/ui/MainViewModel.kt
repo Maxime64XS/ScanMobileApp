@@ -1,8 +1,8 @@
 package fr.scanmobile.ui
 
 import android.app.Application
+import android.content.ComponentName
 import android.net.Uri
-import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,16 +12,16 @@ import fr.scanmobile.data.OutboxItem
 import fr.scanmobile.data.OutboxStore
 import fr.scanmobile.data.Page
 import fr.scanmobile.data.QualityMode
-import fr.scanmobile.data.SendStatus
 import fr.scanmobile.data.SessionStore
 import fr.scanmobile.data.SettingsStore
-import fr.scanmobile.data.SmbSettings
+import fr.scanmobile.imaging.BitmapUtils
 import fr.scanmobile.imaging.PageEdits
 import fr.scanmobile.imaging.PageProcessor
+import fr.scanmobile.imaging.PdfPages
 import fr.scanmobile.imaging.ProcessedPage
-import fr.scanmobile.net.SendException
-import fr.scanmobile.net.SmbUploader
 import fr.scanmobile.pdf.PdfWriter
+import fr.scanmobile.share.ShareTarget
+import fr.scanmobile.share.ShareTargets
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -41,19 +41,14 @@ sealed interface Screen {
     data class PageView(val index: Int) : Screen
     data class Crop(val pageId: String) : Screen
     data object Export : Screen
-    data object Settings : Screen
+    data class Preview(val itemId: String) : Screen
 }
 
 sealed interface UiEvent {
     data class LaunchScanner(val pageLimit: Int?) : UiEvent
-    data class SharePdf(val file: File, val title: String) : UiEvent
-}
 
-sealed interface SendState {
-    data object Idle : SendState
-    data class Preparing(val done: Int, val total: Int) : SendState
-    data class Uploading(val sent: Long, val total: Long) : SendState
-    data class Failed(val message: String, val itemId: String) : SendState
+    /** Ouvre le partage : directement vers [direct] si connu, sinon le menu de partage d'Android. */
+    data class SharePdf(val file: File, val title: String, val itemId: String, val direct: ComponentName?) : UiEvent
 }
 
 /** Taille estimée du PDF pour le mode choisi (calculée en arrière-plan). */
@@ -69,18 +64,17 @@ private sealed interface ScanTarget {
     data class InsertAfter(val pageId: String) : ScanTarget
 }
 
-class MainViewModel(app: Application) : AndroidViewModel(app) {
+class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val session = SessionStore(app)
     private val settingsStore = SettingsStore(app)
     private val outbox = OutboxStore(app)
-    private val uploader = SmbUploader()
     private val processor = PageProcessor(File(app.cacheDir, "processed"), viewModelScope)
+
+    private val draft = session.load()
 
     var screen by mutableStateOf<Screen>(Screen.Home)
         private set
-    var pages by mutableStateOf(session.load())
-        private set
-    var smb by mutableStateOf(settingsStore.loadSmb())
+    var pages by mutableStateOf(draft.pages)
         private set
     var mode by mutableStateOf(settingsStore.qualityMode)
         private set
@@ -88,20 +82,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var busy by mutableStateOf<String?>(null)
         private set
-    var sendState by mutableStateOf<SendState>(SendState.Idle)
-        private set
     var estimate by mutableStateOf(Estimate(mode, 0, 0, 0))
         private set
-    var remoteFolders by mutableStateOf(emptyList<String>())
-        private set
-    var recentFolders by mutableStateOf(settingsStore.recentFolders)
-        private set
-    var settingsTestResult by mutableStateOf<Pair<Boolean, String>?>(null)
+
+    /** Préparation du PDF en cours : (pages prêtes, total). */
+    var preparing by mutableStateOf<Pair<Int, Int>?>(null)
         private set
 
-    // Champs du formulaire d'envoi (gardés si on revient à l'éditeur)
-    var exportName by mutableStateOf("")
-    var exportFolder by mutableStateOf("")
+    /** Dernière appli de partage utilisée (ex. Lien avec Windows). */
+    var lastTarget by mutableStateOf<ShareTarget?>(null)
+        private set
+
+    /** PDF de l'historique en cours de modification (il sera remplacé à l'envoi). */
+    var editingItem by mutableStateOf(draft.editingId?.let { outbox.find(it) })
+        private set
+
+    /** PDF qu'on veut modifier alors qu'un brouillon existe déjà (demande de confirmation). */
+    var confirmEdit by mutableStateOf<OutboxItem?>(null)
+        private set
+
+    var exportName by mutableStateOf(draft.name)
 
     private val messageChannel = Channel<UiMessage>(Channel.BUFFERED)
     val messages = messageChannel.receiveAsFlow()
@@ -112,12 +112,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var lastDeleted: Pair<Int, Page>? = null
     private var warmJob: Job? = null
     private var sendJob: Job? = null
-    private var settingsReturn: Screen = Screen.Home
 
     init {
         session.deleteOrphans(pages)
         viewModelScope.launch(Dispatchers.IO) { outbox.prune() }
-        refreshHistory()
+        refresh()
         warmUp()
     }
 
@@ -125,14 +124,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         messageChannel.trySend(UiMessage(text))
     }
 
+    /** Relit l'historique et l'appli de partage mémorisée (au retour dans l'appli). */
+    fun refresh() {
+        lastTarget = settingsStore.lastTarget?.let { ShareTargets.describe(app, it) }
+        refreshHistory()
+    }
+
     // ---------- Navigation ----------
 
     fun goTo(target: Screen) {
-        if (target == Screen.Settings) {
-            settingsReturn = screen
-            settingsTestResult = null
-        }
-        if (target == Screen.Export) openExport()
         screen = target
     }
 
@@ -145,11 +145,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             is Screen.PageView -> Screen.Editor
             is Screen.Crop -> Screen.PageView(pages.indexOfFirst { it.id == current.pageId }.coerceAtLeast(0))
             Screen.Export -> {
-                if (sendState is SendState.Preparing || sendState is SendState.Uploading) return true
-                sendState = SendState.Idle
+                if (preparing != null) return true
                 Screen.Editor
             }
-            Screen.Settings -> settingsReturn
+            is Screen.Preview -> Screen.Home
         }
         return true
     }
@@ -224,9 +223,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Édition des pages ----------
 
+    private fun saveDraft() = session.save(pages, exportName, editingItem?.id)
+
     private fun updatePages(newPages: List<Page>, recompute: Boolean = true) {
         pages = newPages
-        session.save(newPages)
+        saveDraft()
         if (recompute) warmUp()
     }
 
@@ -294,7 +295,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Action de l'utilisateur : jette le brouillon (et annule un envoi en cours). */
+    /** Action de l'utilisateur : jette le brouillon (et annule une préparation en cours). */
     fun discardDraft() {
         sendJob?.cancel()
         clearDraft()
@@ -307,12 +308,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         lastDeleted = null
         pages = emptyList()
         exportName = ""
-        exportFolder = ""
-        sendState = SendState.Idle
+        editingItem = null
+        preparing = null
         estimate = Estimate(mode, 0, 0, 0)
     }
 
     fun pageFile(page: Page): File = session.fileOf(page)
+
+    fun updateName(value: String) {
+        exportName = value
+        saveDraft()
+    }
 
     // ---------- Compression en arrière-plan ----------
 
@@ -325,7 +331,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         null
     }
 
-    /** Prépare (compresse) toutes les pages dès maintenant pour un envoi instantané. */
+    /** Prépare (compresse) toutes les pages dès maintenant pour une création instantanée du PDF. */
     private fun warmUp() {
         warmJob?.cancel()
         val snapshot = pages
@@ -343,19 +349,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---------- Envoi ----------
-
-    private fun openExport() {
-        sendState = SendState.Idle
-        recentFolders = settingsStore.recentFolders
-        if (!smb.isComplete) return
-        viewModelScope.launch {
-            remoteFolders = withContext(Dispatchers.IO) {
-                runCatching { uploader.listFolders(smb) }.getOrDefault(remoteFolders)
-            }
-        }
-    }
-
     fun selectMode(m: QualityMode) {
         if (m == mode) return
         mode = m
@@ -363,156 +356,143 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         warmUp()
     }
 
-    fun send(shareInstead: Boolean = false) {
-        if (sendState is SendState.Preparing || sendState is SendState.Uploading) return
+    // ---------- Création et envoi du PDF ----------
+
+    /**
+     * Crée le PDF puis l'envoie : vers la dernière appli utilisée si [useLastTarget],
+     * sinon via le menu de partage d'Android.
+     */
+    fun send(useLastTarget: Boolean) {
+        if (preparing != null) return
         val name = cleanName(exportName)
         if (name.isEmpty()) {
             notify("Donne un nom au PDF")
             return
         }
-        val folder = cleanFolder(exportFolder)
-        if (!shareInstead && !smb.isComplete) {
-            notify("Configure d'abord ton PC dans les réglages")
-            return
-        }
         val snapshot = pages
         if (snapshot.isEmpty()) return
         val m = mode
+        val replacing = editingItem
+        val direct = if (useLastTarget) lastTarget?.component else null
         sendJob = viewModelScope.launch {
             try {
-                sendState = SendState.Preparing(0, snapshot.size)
+                preparing = 0 to snapshot.size
                 val processed = ArrayList<ProcessedPage>(snapshot.size)
                 snapshot.map { processor.processAsync(session.fileOf(it), m) }.forEachIndexed { i, d ->
                     processed += d.await()
-                    sendState = SendState.Preparing(i + 1, snapshot.size)
+                    preparing = (i + 1) to snapshot.size
                 }
-                var item = outbox.create(name, folder, snapshot.size)
+                var item = outbox.create(name, snapshot.size)
                 val pdf = outbox.pdfFile(item)
                 withContext(Dispatchers.IO) {
                     pdf.outputStream().use { out -> PdfWriter.write(out, processed.map { it.toPdfImage() }, name) }
+                    runCatching {
+                        val thumb = BitmapUtils.decodeScaled(session.fileOf(snapshot.first()), 360)
+                        BitmapUtils.saveJpeg(thumb, outbox.thumbFile(item), 80)
+                        thumb.recycle()
+                    }
                 }
                 item = item.copy(sizeBytes = pdf.length())
                 outbox.save(item)
+                // Garde les pages d'origine pour pouvoir modifier ce PDF plus tard
+                withContext(Dispatchers.IO) { outbox.storePages(item, snapshot.map { session.fileOf(it) }) }
+                if (replacing != null && replacing.id != item.id) outbox.delete(replacing)
 
-                if (shareInstead) {
-                    item = item.copy(status = SendStatus.SHARED)
-                    outbox.save(item)
-                    eventChannel.send(UiEvent.SharePdf(pdf, name))
-                    finishDraft()
-                    refreshHistory()
-                } else {
-                    uploadItem(item, fromExport = true)
-                }
+                eventChannel.send(UiEvent.SharePdf(pdf, name, item.id, direct))
+                clearDraft()
+                screen = Screen.Home
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                sendState = SendState.Idle
                 notify("Création du PDF impossible : ${e.message}")
+            } finally {
+                preparing = null
+                refreshHistory()
             }
         }
     }
 
-    /** Après un échec : réessaie avec le nom/dossier actuellement saisis. */
-    fun retrySend() {
-        val failed = sendState as? SendState.Failed ?: return
-        val item = history.firstOrNull { it.id == failed.itemId } ?: outbox.list().firstOrNull { it.id == failed.itemId } ?: return
-        val name = cleanName(exportName).ifEmpty { item.name }
-        val renamed = outbox.rename(item, name, cleanFolder(exportFolder))
-        sendJob = viewModelScope.launch { uploadItem(renamed, fromExport = true) }
+    /** Renvoie un PDF déjà créé. */
+    fun resend(item: OutboxItem, useLastTarget: Boolean) {
+        val direct = if (useLastTarget) lastTarget?.component else null
+        eventChannel.trySend(UiEvent.SharePdf(outbox.pdfFile(item), item.name, item.id, direct))
     }
 
-    /** Après un échec : garde le PDF dans l'historique et libère le brouillon. */
-    fun keepForLater() {
-        finishDraft()
-        notify("PDF gardé : renvoie-le depuis l'accueil quand le PC sera dispo")
+    /** Appelé quand le PDF a été confié directement à la dernière appli utilisée. */
+    fun onSentDirect(itemId: String) {
+        val label = lastTarget?.appLabel ?: return
+        outbox.markSent(itemId, label)
+        refreshHistory()
     }
 
-    fun resend(item: OutboxItem) {
-        if (!smb.isComplete) {
-            notify("Configure d'abord ton PC dans les réglages")
+    /** La dernière appli n'est plus disponible : on repassera par le menu de partage. */
+    fun forgetLastTarget() {
+        settingsStore.lastTarget = null
+        lastTarget = null
+    }
+
+    // ---------- Historique ----------
+
+    /** Ouvre un PDF de l'historique dans l'éditeur (pages d'origine, ou reconstruites depuis le PDF). */
+    fun editItem(item: OutboxItem, force: Boolean = false) {
+        if (!force && pages.isNotEmpty() && editingItem?.id != item.id) {
+            confirmEdit = item
             return
         }
+        confirmEdit = null
+        if (editingItem?.id == item.id && pages.isNotEmpty()) {
+            screen = Screen.Editor
+            return
+        }
+        sendJob?.cancel()
+        clearDraft()
         viewModelScope.launch {
-            busy = "Envoi de « ${item.name} »…"
+            busy = "Ouverture de « ${item.name} »…"
             try {
-                uploadItem(item, fromExport = false)
+                val files = withContext(Dispatchers.IO) {
+                    val stored = outbox.pageFiles(item)
+                    stored?.map { src -> session.newPageFile().also { src.copyTo(it) } }
+                        ?: PdfPages.extractPages(outbox.pdfFile(item), 2200) { session.newPageFile() }
+                }
+                editingItem = item
+                exportName = item.name
+                updatePages(files.map { session.newPage(it) })
+                screen = Screen.Editor
+            } catch (e: Exception) {
+                notify("Impossible d'ouvrir ce PDF : ${e.message}")
             } finally {
                 busy = null
             }
         }
     }
 
-    fun share(item: OutboxItem) {
-        eventChannel.trySend(UiEvent.SharePdf(outbox.pdfFile(item), item.name))
+    fun cancelEdit() {
+        confirmEdit = null
     }
 
     fun deleteItem(item: OutboxItem) {
         outbox.delete(item)
+        if (editingItem?.id == item.id) {
+            editingItem = null
+            saveDraft()
+        }
+        if (screen == Screen.Preview(item.id)) screen = Screen.Home
         refreshHistory()
     }
 
-    private suspend fun uploadItem(item: OutboxItem, fromExport: Boolean) {
-        val file = outbox.pdfFile(item)
-        if (fromExport) sendState = SendState.Uploading(0, file.length())
-        val start = SystemClock.elapsedRealtime()
-        try {
-            val settings = smb
-            val remote = withContext(Dispatchers.IO) {
-                uploader.upload(settings, file, item.folder, item.name) { sent, total ->
-                    if (fromExport) sendState = SendState.Uploading(sent, total)
-                }
-            }
-            outbox.save(item.copy(status = SendStatus.SENT, remotePath = remote, error = null))
-            settingsStore.rememberFolder(item.folder)
-            recentFolders = settingsStore.recentFolders
-            if (fromExport) finishDraft()
-            val secs = (SystemClock.elapsedRealtime() - start) / 1000.0
-            notify(
-                "Envoyé ✓ ${remote.substringAfterLast('\\')} · ${formatSize(file.length())} · " +
-                    String.format(Locale.FRANCE, "%.1f s", secs),
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val msg = SmbUploader.explain(e)
-            outbox.save(item.copy(status = SendStatus.FAILED, error = msg))
-            if (fromExport) sendState = SendState.Failed(msg, item.id) else notify("Échec : $msg")
-        } finally {
-            refreshHistory()
-        }
-    }
-
-    /** Fin normale (PDF envoyé, partagé ou gardé pour plus tard) : libère le brouillon. */
-    private fun finishDraft() {
-        clearDraft()
-        screen = Screen.Home
-    }
+    fun pdfFile(item: OutboxItem): File = outbox.pdfFile(item)
 
     private fun refreshHistory() {
         viewModelScope.launch {
-            history = withContext(Dispatchers.IO) { outbox.list() }
-        }
-    }
-
-    // ---------- Réglages ----------
-
-    fun saveSettings(s: SmbSettings) {
-        settingsStore.saveSmb(s)
-        smb = s
-        remoteFolders = emptyList()
-    }
-
-    fun testSettings(s: SmbSettings) {
-        viewModelScope.launch {
-            busy = "Connexion au PC…"
-            settingsTestResult = try {
-                val start = SystemClock.elapsedRealtime()
-                val path = withContext(Dispatchers.IO) { uploader.test(s) }
-                true to "Connexion OK en ${SystemClock.elapsedRealtime() - start} ms\nDossier : $path"
-            } catch (e: Exception) {
-                false to SmbUploader.explain(e)
-            } finally {
-                busy = null
+            history = withContext(Dispatchers.IO) {
+                val items = outbox.list()
+                // Miniatures manquantes (PDF créés avec une ancienne version)
+                var created = false
+                items.filter { it.thumbPath == null }.forEach { item ->
+                    runCatching { PdfPages.thumbnail(outbox.pdfFile(item), outbox.thumbFile(item)) }
+                        .onSuccess { created = true }
+                }
+                if (created) outbox.list() else items
             }
         }
     }
@@ -528,14 +508,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .trim()
             .trimEnd('.', ' ')
             .take(150)
-
-        /** Sous-dossier « Cours/Maths » → « Cours\Maths » avec chaque morceau nettoyé. */
-        fun cleanFolder(raw: String): String = raw
-            .replace('\\', '/')
-            .split('/')
-            .map { it.replace(forbidden, "-").trim().trimEnd('.', ' ') }
-            .filter { it.isNotEmpty() && it != "." && it != ".." }
-            .joinToString("\\")
 
         private fun String.removeSuffixIgnoreCase(suffix: String) =
             if (endsWith(suffix, ignoreCase = true)) dropLast(suffix.length) else this

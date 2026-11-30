@@ -21,10 +21,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import fr.scanmobile.imaging.BitmapUtils
+import fr.scanmobile.imaging.SheetDetector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.min
@@ -67,12 +68,30 @@ fun CropScreen(vm: MainViewModel, pageId: String) {
         LaunchedEffect(Unit) { vm.back() }
         return
     }
-    val preview by produceState<Bitmap?>(null, page.fileName) {
-        value = withContext(Dispatchers.IO) { runCatching { BitmapUtils.decodeScaled(vm.pageFile(page), 1600) }.getOrNull() }
+    // Image d'aperçu + détection automatique de la feuille
+    val loaded by produceState<Pair<Bitmap, FloatArray?>?>(null, page.fileName) {
+        value = withContext(Dispatchers.Default) {
+            runCatching {
+                val bmp = BitmapUtils.decodeScaled(vm.pageFile(page), 1600)
+                bmp to detectSheet(bmp)
+            }.getOrNull()
+        }
     }
     // Coins normalisés (0..1) : haut-gauche, haut-droite, bas-droite, bas-gauche
     val full = listOf(Offset(0f, 0f), Offset(1f, 0f), Offset(1f, 1f), Offset(0f, 1f))
     val corners = remember(page.fileName) { mutableStateListOf<Offset>().apply { addAll(full) } }
+    var hint by remember { mutableStateOf("Place les 4 ronds sur les coins de la feuille") }
+
+    fun setCorners(c: FloatArray) {
+        corners.clear()
+        for (i in 0 until 4) corners.add(Offset(c[2 * i], c[2 * i + 1]))
+    }
+
+    LaunchedEffect(loaded) {
+        val detected = loaded?.second ?: return@LaunchedEffect
+        setCorners(detected)
+        hint = "Feuille détectée automatiquement : ajuste les coins si besoin"
+    }
 
     Scaffold(
         topBar = {
@@ -89,10 +108,24 @@ fun CropScreen(vm: MainViewModel, pageId: String) {
                     Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    OutlinedButton(onClick = { corners.clear(); corners.addAll(full) }) { Text("Page entière") }
+                    TextButton(onClick = {
+                        corners.clear(); corners.addAll(full)
+                        hint = "Page entière : rien ne sera coupé"
+                    }) { Text("Tout") }
+                    TextButton(onClick = {
+                        val detected = loaded?.second
+                        if (detected != null) {
+                            setCorners(detected)
+                            hint = "Feuille détectée automatiquement : ajuste les coins si besoin"
+                        } else {
+                            hint = "Bord de la feuille non trouvé (fond trop clair ou déjà bien rogné) : place les coins à la main"
+                        }
+                    }) { Text("Détecter") }
+                    Spacer(Modifier.weight(1f))
                     Button(onClick = {
                         val arr = FloatArray(8)
                         corners.forEachIndexed { i, c ->
@@ -115,19 +148,31 @@ fun CropScreen(vm: MainViewModel, pageId: String) {
                 .padding(padding),
             contentAlignment = Alignment.Center,
         ) {
-            val bmp = preview
-            if (bmp == null) {
+            val data = loaded
+            if (data == null) {
                 CircularProgressIndicator()
             } else {
-                QuadEditor(bmp, corners)
+                QuadEditor(data.first, corners)
             }
         }
         Text(
-            "Place les 4 ronds sur les coins de la feuille",
+            hint,
             style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(padding).padding(8.dp),
+            modifier = Modifier.padding(padding).padding(horizontal = 16.dp, vertical = 4.dp),
         )
     }
+}
+
+/** Cherche les coins de la feuille sur une version réduite de l'image. */
+private fun detectSheet(bmp: Bitmap): FloatArray? {
+    val scale = 320f / maxOf(bmp.width, bmp.height)
+    val w = (bmp.width * scale).toInt().coerceAtLeast(16)
+    val h = (bmp.height * scale).toInt().coerceAtLeast(16)
+    val small = Bitmap.createScaledBitmap(bmp, w, h, true)
+    val px = IntArray(w * h)
+    small.getPixels(px, 0, w, 0, 0, w, h)
+    if (small !== bmp) small.recycle()
+    return SheetDetector.detect(px, w, h)
 }
 
 @Composable

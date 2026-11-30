@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
@@ -16,6 +17,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -45,6 +47,12 @@ fun App(vm: MainViewModel, onExit: () -> Unit) {
         }
     }
 
+    // Un « Annuler » de l'éditeur n'a plus de sens une fois sorti de l'éditeur
+    LaunchedEffect(vm.screen) {
+        val s = vm.screen
+        if (s == Screen.Home || s == Screen.Export || s is Screen.Preview) snackbar.currentSnackbarData?.dismiss()
+    }
+
     BackHandler(enabled = vm.screen != Screen.Home) {
         if (!vm.back()) onExit()
     }
@@ -56,7 +64,17 @@ fun App(vm: MainViewModel, onExit: () -> Unit) {
             is Screen.PageView -> PageViewScreen(vm, snackbar, s.index)
             is Screen.Crop -> CropScreen(vm, s.pageId)
             Screen.Export -> ExportScreen(vm, snackbar)
-            Screen.Settings -> SettingsScreen(vm, snackbar)
+            is Screen.Preview -> PreviewScreen(vm, snackbar, s.itemId)
+        }
+
+        vm.confirmEdit?.let { item ->
+            AlertDialog(
+                onDismissRequest = { vm.cancelEdit() },
+                title = { Text("Remplacer le brouillon ?") },
+                text = { Text("Un brouillon de ${vm.pages.size} pages est en cours. Il sera jeté pour ouvrir « ${item.name} ».") },
+                confirmButton = { TextButton(onClick = { vm.editItem(item, force = true) }) { Text("Ouvrir quand même") } },
+                dismissButton = { TextButton(onClick = { vm.cancelEdit() }) { Text("Annuler") } },
+            )
         }
 
         vm.busy?.let { label ->

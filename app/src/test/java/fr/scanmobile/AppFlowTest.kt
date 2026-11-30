@@ -1,13 +1,16 @@
 package fr.scanmobile
 
 import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.net.Uri
 import android.os.Looper
-import androidx.activity.ComponentActivity
-import androidx.compose.runtime.MutableState
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -15,10 +18,10 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import fr.scanmobile.data.QualityMode
 import fr.scanmobile.data.SendStatus
-import fr.scanmobile.data.SmbSettings
-import fr.scanmobile.ui.App
+import androidx.lifecycle.ViewModelProvider
+import fr.scanmobile.share.ChosenTargetReceiver
+import fr.scanmobile.share.ShareTargets
 import fr.scanmobile.ui.MainViewModel
-import fr.scanmobile.ui.ScanMobileTheme
 import fr.scanmobile.ui.Screen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -33,7 +36,8 @@ import java.io.File
 
 /**
  * Parcours complet de l'appli exécuté sur PC avec Robolectric :
- * import de pages scannées → retouches → envoi (ou partage) → historique.
+ * import de pages scannées → retouches → envoi via le menu de partage → appli mémorisée
+ * → aperçu → modification d'un PDF récent → envoi en un appui → détection de la feuille.
  * Les captures d'écran sont écrites dans app/build/screenshots/.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -41,11 +45,10 @@ import java.io.File
 @Config(sdk = [35], qualifiers = "w384dp-h832dp-xhdpi")
 class AppFlowTest {
     @get:Rule
-    val compose = createAndroidComposeRule<ComponentActivity>()
+    val compose = createAndroidComposeRule<MainActivity>()
 
     private val app: Application get() = ApplicationProvider.getApplicationContext()
     private val shotsDir = File("build/screenshots").apply { mkdirs() }
-    private val smbHost: String? = System.getenv("SMB_TEST_HOST")
 
     private fun waitUntil(what: String, timeoutMs: Long = 60_000, cond: () -> Boolean) {
         val end = System.currentTimeMillis() + timeoutMs
@@ -76,13 +79,6 @@ class AppFlowTest {
         return Uri.fromFile(f)
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun forceSettings(vm: MainViewModel, s: SmbSettings) {
-        // Le Keystore Android n'existe pas dans Robolectric : on injecte les réglages directement.
-        val f = MainViewModel::class.java.getDeclaredField("smb\$delegate").apply { isAccessible = true }
-        (f.get(vm) as MutableState<SmbSettings>).value = s
-    }
-
     @Test
     fun fullFlow() {
         // Robolectric : initialise le moteur graphique natif sur le thread principal
@@ -97,20 +93,8 @@ class AppFlowTest {
             Canvas(Bitmap.createBitmap(50, 50, Bitmap.Config.ARGB_8888)).drawBitmap(b, android.graphics.Matrix(), null)
         }
 
-        val vm = MainViewModel(app)
-        compose.setContent { ScanMobileTheme { App(vm, onExit = {}) } }
+        val vm = ViewModelProvider(compose.activity)[MainViewModel::class.java]
         shot("01-accueil-premier-lancement")
-
-        forceSettings(
-            vm,
-            SmbSettings(
-                host = smbHost ?: "192.168.1.20",
-                share = System.getenv("SMB_TEST_SHARE") ?: "Scans",
-                folder = "",
-                user = System.getenv("SMB_TEST_USER") ?: "maxime",
-                password = System.getenv("SMB_TEST_PASSWORD") ?: "x",
-            ),
-        )
 
         // --- Résultat du scanner : 4 pages ---
         vm.onScanResult(
@@ -171,13 +155,12 @@ class AppFlowTest {
         vm.deletePage(vm.pages[1].id)
         assertEquals(3, vm.pages.size)
 
-        // --- Écran d'envoi ---
+        // --- Écran d'envoi (1re fois : pas encore d'appli mémorisée) ---
         vm.goTo(Screen.Editor)
         compose.onNodeWithText("Terminer").performClick()
         compose.waitForIdle()
         assertEquals(Screen.Export, vm.screen)
         compose.onNodeWithText("Nom du PDF").performTextInput("Maths - TD3 suites")
-        vm.exportFolder = "Cours/Maths"
 
         for (m in QualityMode.entries) {
             vm.selectMode(m)
@@ -186,34 +169,92 @@ class AppFlowTest {
         }
         vm.selectMode(QualityMode.COULEUR)
         waitUntil("estimation") { vm.estimate.complete }
-        shot("05-envoi")
+        shot("05-envoi-premiere-fois")
 
-        if (smbHost != null) {
-            compose.onNodeWithText("Envoyer au PC").performClick()
-            waitUntil("envoi") { vm.screen == Screen.Home && vm.history.isNotEmpty() }
-            val item = vm.history.first()
-            assertEquals(SendStatus.SENT, item.status)
-            assertEquals("Cours\\Maths\\Maths - TD3 suites.pdf", item.remotePath)
-            assertTrue(vm.pages.isEmpty())
-            println("Envoyé : ${item.remotePath} (${item.sizeBytes} octets)")
-        } else {
-            vm.send(shareInstead = true)
-            waitUntil("partage") { vm.screen == Screen.Home && vm.history.isNotEmpty() }
-            assertEquals(SendStatus.SHARED, vm.history.first().status)
-        }
-        val pdf = File(app.filesDir, "outbox/${vm.history.first().id}/Maths - TD3 suites.pdf")
+        compose.onNodeWithText("Envoyer…").performClick()
+        waitUntil("création du PDF") { vm.screen == Screen.Home && vm.history.isNotEmpty() && vm.preparing == null }
+        val firstPdf = vm.history.first()
+        assertEquals(SendStatus.PENDING, firstPdf.status)
+        assertEquals(3, firstPdf.pageCount)
+        assertTrue("miniature", firstPdf.thumbPath != null)
+        assertTrue(vm.pages.isEmpty())
+        val pdf = File(app.filesDir, "outbox/${firstPdf.id}/Maths - TD3 suites.pdf")
         assertTrue(pdf.exists())
         pdf.copyTo(File(shotsDir, "resultat.pdf"), overwrite = true)
+
+        // Le menu de partage d'Android a été ouvert avec le PDF
+        waitUntil("ouverture du partage", 10_000) { shadowOf(app).peekNextStartedActivity() != null }
+        val chooser = shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        @Suppress("DEPRECATION")
+        val inner = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertEquals("application/pdf", inner.type)
+
+        // L'utilisateur choisit « Lien avec Windows » : Android prévient l'appli
+        val linkToWindows = fakeLinkToWindows()
+        ChosenTargetReceiver().onReceive(
+            app,
+            Intent().putExtra(Intent.EXTRA_CHOSEN_COMPONENT, linkToWindows)
+                .putExtra(ShareTargets.EXTRA_ITEM_ID, firstPdf.id),
+        )
+        vm.refresh()
+        waitUntil("historique") { vm.history.firstOrNull()?.status == SendStatus.SENT }
+        assertEquals("Lien avec Windows", vm.history.first().sharedWith)
+        assertEquals("Envoyer vers l'ordinateur", vm.lastTarget?.label)
         shot("06-accueil-historique")
 
-        // --- Échec d'envoi (PC éteint) : le PDF est gardé ---
-        forceSettings(vm, vm.smb.copy(host = "127.0.0.1", share = "Inexistant", password = "faux"))
-        vm.resend(vm.history.first())
-        waitUntil("échec") { vm.busy == null && vm.history.first().status == SendStatus.FAILED }
-        println("Message d'échec : ${vm.history.first().error}")
-        shot("07-accueil-echec")
+        // --- Aperçu puis modification d'un PDF récent ---
+        vm.goTo(Screen.Preview(firstPdf.id))
+        Thread.sleep(300)
+        shot("07-apercu")
+        vm.editItem(vm.history.first())
+        waitUntil("réouverture") { vm.screen == Screen.Editor && vm.pages.size == 3 && vm.busy == null }
+        assertEquals("Maths - TD3 suites", vm.exportName)
+        assertEquals(firstPdf.id, vm.editingItem?.id)
+        vm.deletePage(vm.pages[2].id)
+        shot("08-modification")
 
-        vm.goTo(Screen.Settings)
-        shot("08-reglages")
+        // --- 2e envoi : en un appui vers Lien avec Windows ---
+        compose.onNodeWithText("Terminer").performClick()
+        compose.waitForIdle()
+        shot("09-envoi-un-appui")
+        compose.onNodeWithText("Envoyer vers l'ordinateur").performClick()
+        waitUntil("2e envoi") { vm.screen == Screen.Home && vm.preparing == null && vm.history.firstOrNull()?.id != firstPdf.id }
+        waitUntil("envoi direct", 10_000) { shadowOf(app).peekNextStartedActivity() != null }
+        val direct = shadowOf(app).nextStartedActivity
+        assertEquals(linkToWindows, direct.component)
+        waitUntil("historique mis à jour") { vm.history.size == 1 && vm.history.first().status == SendStatus.SENT }
+        val secondPdf = vm.history.first()
+        assertEquals(2, secondPdf.pageCount)
+        assertEquals("Lien avec Windows", secondPdf.sharedWith)
+        assertTrue("l'ancienne version est remplacée", !File(app.filesDir, "outbox/${firstPdf.id}").exists())
+
+        // --- Rogner : détection automatique d'une feuille posée de travers sur une table ---
+        vm.onScanResult(listOf(resourceToFile("photo_table.jpg")))
+        waitUntil("import photo") { vm.pages.size == 1 && vm.busy == null }
+        vm.goTo(Screen.Crop(vm.pages[0].id))
+        Thread.sleep(800)
+        shot("10-rogner-detection")
+        compose.onNodeWithText("Feuille détectée automatiquement : ajuste les coins si besoin").assertExists()
+    }
+
+    /** Simule l'appli « Lien avec Windows » installée sur le téléphone. */
+    private fun fakeLinkToWindows(): ComponentName {
+        val pkg = "com.microsoft.appmanager"
+        val appInfo = ApplicationInfo().apply {
+            packageName = pkg
+            nonLocalizedLabel = "Lien avec Windows"
+        }
+        shadowOf(app.packageManager).installPackage(PackageInfo().apply { packageName = pkg; applicationInfo = appInfo })
+        val component = ComponentName(pkg, "$pkg.ShareToPcActivity")
+        shadowOf(app.packageManager).addOrUpdateActivity(
+            ActivityInfo().apply {
+                packageName = pkg
+                name = component.className
+                nonLocalizedLabel = "Envoyer vers l'ordinateur"
+                applicationInfo = appInfo
+            },
+        )
+        return component
     }
 }

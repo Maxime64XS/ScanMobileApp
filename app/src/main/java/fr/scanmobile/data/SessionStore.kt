@@ -7,6 +7,9 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
+/** Brouillon enregistré : pages + nom saisi + PDF de l'historique en cours de modification. */
+data class Draft(val pages: List<Page>, val name: String, val editingId: String?)
+
 /**
  * Brouillon en cours : les pages sont des fichiers JPEG sur le disque (pas en mémoire),
  * donc 40 pages ne posent pas de problème et rien n'est perdu si l'appli est fermée.
@@ -20,20 +23,29 @@ class SessionStore(private val context: Context) {
 
     fun newPageFile(): File = File(pagesDir, "${UUID.randomUUID()}.jpg")
 
-    fun load(): List<Page> = runCatching {
-        if (!indexFile.exists()) return emptyList()
-        val arr = JSONObject(indexFile.readText()).getJSONArray("pages")
-        (0 until arr.length()).map {
-            val o = arr.getJSONObject(it)
-            Page(o.getString("id"), o.getString("file"))
-        }.filter { fileOf(it).exists() }
-    }.getOrDefault(emptyList())
+    fun newPage(file: File) = Page(UUID.randomUUID().toString(), file.name)
 
-    fun save(pages: List<Page>) {
+    fun load(): Draft = runCatching {
+        if (!indexFile.exists()) return Draft(emptyList(), "", null)
+        val o = JSONObject(indexFile.readText())
+        val arr = o.getJSONArray("pages")
+        val pages = (0 until arr.length()).map {
+            val p = arr.getJSONObject(it)
+            Page(p.getString("id"), p.getString("file"))
+        }.filter { fileOf(it).exists() }
+        Draft(
+            pages = pages,
+            name = o.optString("name", ""),
+            editingId = o.optString("editing").takeIf { o.has("editing") && !o.isNull("editing") && it.isNotEmpty() },
+        )
+    }.getOrDefault(Draft(emptyList(), "", null))
+
+    fun save(pages: List<Page>, name: String, editingId: String?) {
         val arr = JSONArray()
         pages.forEach { arr.put(JSONObject().put("id", it.id).put("file", it.fileName)) }
+        val o = JSONObject().put("pages", arr).put("name", name).put("editing", editingId ?: JSONObject.NULL)
         val tmp = File(root, "session.json.tmp")
-        tmp.writeText(JSONObject().put("pages", arr).toString())
+        tmp.writeText(o.toString())
         tmp.renameTo(indexFile)
     }
 
@@ -44,7 +56,7 @@ class SessionStore(private val context: Context) {
             requireNotNull(input) { "Image du scan illisible" }
             target.outputStream().use { input.copyTo(it) }
         }
-        return Page(UUID.randomUUID().toString(), target.name)
+        return newPage(target)
     }
 
     /** Supprime les fichiers qui ne sont plus utilisés par aucune page. */

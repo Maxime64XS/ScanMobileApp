@@ -1,6 +1,7 @@
 package fr.scanmobile
 
 import fr.scanmobile.imaging.ImageOps
+import fr.scanmobile.imaging.SheetDetector
 import fr.scanmobile.pdf.ImageKind
 import fr.scanmobile.pdf.PdfPageImage
 import fr.scanmobile.pdf.PdfWriter
@@ -73,6 +74,48 @@ class PdfAndImageTest {
         assertTrue("encre : $ir,$ib", ib > ir + 40)
     }
 
+    /** Feuille claire tournée sur un fond sombre, avec de l'écriture. */
+    private fun sheetOnTable(w: Int, h: Int, quad: List<Pair<Float, Float>>): IntArray {
+        fun inside(x: Float, y: Float): Boolean {
+            var sign = 0
+            for (i in 0 until 4) {
+                val (x1, y1) = quad[i]
+                val (x2, y2) = quad[(i + 1) % 4]
+                val cross = (x2 - x1) * (y - y1) - (y2 - y1) * (x - x1)
+                val s = if (cross > 0) 1 else -1
+                if (sign == 0) sign = s else if (s != sign) return false
+            }
+            return true
+        }
+        return IntArray(w * h) { i ->
+            val x = (i % w).toFloat()
+            val y = (i / w).toFloat()
+            val v = if (inside(x, y)) (if ((i / w) % 12 == 0 && (i % w) % 3 != 0) 60 else 228) else 70
+            (0xFF shl 24) or (v shl 16) or (v shl 8) or (v - 10).coerceAtLeast(0)
+        }
+    }
+
+    @Test
+    fun detectsTiltedSheetOnTable() {
+        val w = 240
+        val h = 320
+        val quad = listOf(40f to 30f, 210f to 50f, 195f to 290f, 25f to 270f)
+        val c = SheetDetector.detect(sheetOnTable(w, h, quad), w, h)!!
+        quad.forEachIndexed { i, (x, y) ->
+            assertEquals("x coin $i", x / w, c[2 * i], 0.03f)
+            assertEquals("y coin $i", y / h, c[2 * i + 1], 0.03f)
+        }
+    }
+
+    @Test
+    fun noDetectionWhenAlreadyCropped() {
+        // Feuille qui remplit déjà toute l'image : rien à recadrer
+        val w = 200
+        val h = 280
+        val c = SheetDetector.detect(sheetOnTable(w, h, listOf(0f to 0f, 199f to 0f, 199f to 279f, 0f to 279f)), w, h)
+        assertEquals(null, c)
+    }
+
     @Test
     fun levelsWhitenPaper() {
         val lum = ImageOps.luminance(fakeSheet(200, 280))
@@ -108,8 +151,5 @@ class PdfAndImageTest {
     fun cleansNames() {
         assertEquals("Maths - TD3", MainViewModel.cleanName("  Maths - TD3.PDF "))
         assertEquals("a-b-c", MainViewModel.cleanName("a/b:c"))
-        assertEquals("Cours\\Maths", MainViewModel.cleanFolder("/Cours//Maths/"))
-        assertEquals("Cours\\Maths", MainViewModel.cleanFolder("Cours\\Maths"))
-        assertEquals("Admin", MainViewModel.cleanFolder("../Admin"))
     }
 }

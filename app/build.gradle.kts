@@ -100,10 +100,6 @@ dependencies {
     // Scanner de documents de Google (détection des bords, recadrage, filtres)
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
 
-    // Envoi vers le dossier partagé Windows (SMB 2/3)
-    implementation("com.hierynomus:smbj:0.14.0")
-    implementation("org.bouncycastle:bcprov-jdk18on:1.81")
-
     // Miniatures
     implementation("io.coil-kt:coil-compose:2.7.0")
     // Glisser-déposer pour réordonner les pages

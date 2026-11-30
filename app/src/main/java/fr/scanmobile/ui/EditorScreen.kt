@@ -112,6 +112,14 @@ fun EditorScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
+            vm.editingItem?.let { editing ->
+                Text(
+                    "Modification de « ${editing.name} »",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
                 state = gridState,

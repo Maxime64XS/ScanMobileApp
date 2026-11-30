@@ -1,5 +1,8 @@
 package fr.scanmobile
 
+import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -15,6 +18,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import fr.scanmobile.share.ChosenTargetReceiver
+import fr.scanmobile.share.ShareTargets
 import fr.scanmobile.ui.App
 import fr.scanmobile.ui.MainViewModel
 import fr.scanmobile.ui.ScanMobileTheme
@@ -45,13 +50,24 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 vm.events.collect { event ->
-                    when (event) {
-                        is UiEvent.LaunchScanner -> launchScanner(event.pageLimit)
-                        is UiEvent.SharePdf -> sharePdf(event.file, event.title)
+                    // Une erreur sur un événement ne doit pas bloquer les suivants
+                    try {
+                        when (event) {
+                            is UiEvent.LaunchScanner -> launchScanner(event.pageLimit)
+                            is UiEvent.SharePdf -> sharePdf(event.file, event.title, event.itemId, event.direct)
+                        }
+                    } catch (e: Exception) {
+                        vm.notify("Action impossible : ${e.message ?: e.javaClass.simpleName}")
                     }
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Au retour du menu de partage : met à jour l'historique et l'appli mémorisée
+        vm.refresh()
     }
 
     private fun launchScanner(pageLimit: Int?) {
@@ -70,13 +86,33 @@ class MainActivity : ComponentActivity() {
             }
     }
 
-    private fun sharePdf(file: File, title: String) {
+    private fun sharePdf(file: File, title: String, itemId: String, direct: ComponentName?) {
         val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
-        val intent = Intent(Intent.ACTION_SEND)
+        val send = Intent(Intent.ACTION_SEND)
             .setType("application/pdf")
             .putExtra(Intent.EXTRA_STREAM, uri)
             .putExtra(Intent.EXTRA_SUBJECT, title)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        startActivity(Intent.createChooser(intent, "Partager « $title »"))
+        send.clipData = ClipData.newRawUri(title, uri)
+
+        // Envoi en un appui vers l'appli utilisée la dernière fois (ex. Lien avec Windows)
+        if (direct != null) {
+            try {
+                startActivity(Intent(send).setComponent(direct))
+                vm.onSentDirect(itemId)
+                return
+            } catch (e: Exception) {
+                vm.forgetLastTarget()
+            }
+        }
+
+        // Menu de partage d'Android ; l'appli choisie est retenue par ChosenTargetReceiver
+        val callback = PendingIntent.getBroadcast(
+            this,
+            itemId.hashCode(),
+            Intent(this, ChosenTargetReceiver::class.java).putExtra(ShareTargets.EXTRA_ITEM_ID, itemId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        startActivity(Intent.createChooser(send, "Envoyer « $title »", callback.intentSender))
     }
 }
