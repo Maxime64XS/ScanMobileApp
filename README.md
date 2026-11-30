@@ -89,6 +89,17 @@ Appuie sur **Tester** : l'appli se connecte, crée puis efface un petit fichier,
 2. Dans l'éditeur, range et corrige les pages (appui long pour déplacer, touche une page pour la retoucher).
 3. **Terminer** → tape le nom, choisis éventuellement un sous-dossier et la compression → **Envoyer au PC**.
 
+## Sécurité
+
+- **Le PDF ne sort jamais de la maison.** Il va directement du téléphone au PC par le Wi-Fi, sans passer par Internet ni par un serveur tiers. Si le dossier partagé est dans OneDrive, c'est ensuite OneDrive, sur le PC, qui l'envoie dans ton cloud Microsoft, comme n'importe quel fichier que tu y déposes.
+- **Les échanges sont chiffrés** (SMB 3, comme entre deux PC Windows), et le mot de passe n'est jamais envoyé en clair.
+- **Le mot de passe est chiffré sur le téléphone** avec le coffre-fort matériel d'Android (Keystore). Il n'est pas inclus dans les sauvegardes.
+- **Le partage n'est accessible que sur le réseau de la maison.** Avec le profil « Privé », Windows ne l'ouvre pas sur un Wi-Fi public, et ta box ne l'expose pas sur Internet. N'ouvre jamais le port 445 dans la box.
+- **Option :** pour que le PC refuse toute connexion non chiffrée à ce partage, tape dans un **Terminal (admin)** :
+  ```
+  Set-SmbShare -Name Scans -EncryptData $true
+  ```
+
 ## Problèmes fréquents
 
 | Message | Solution |

@@ -126,6 +126,8 @@ class SmbUploader(private val port: Int = 445) {
 
             val config = SmbConfig.builder()
                 .withSecurityProvider(BCSecurityProvider())
+                // Chiffre les échanges (SMB 3) dès que le PC le permet : Windows 10/11 le gère
+                .withEncryptData(true)
                 .withTimeout(30, TimeUnit.SECONDS)
                 .withSoTimeout(30, TimeUnit.SECONDS)
                 .build()
