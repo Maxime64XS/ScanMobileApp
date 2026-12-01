@@ -80,6 +80,7 @@ fun EditorScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
                 },
                 title = { Text("${pages.size} page${if (pages.size > 1) "s" else ""}") },
                 actions = {
+                    TextButton(onClick = { vm.pickImport() }) { Text("Importer") }
                     Button(
                         onClick = { vm.goTo(Screen.Export) },
                         enabled = pages.isNotEmpty(),

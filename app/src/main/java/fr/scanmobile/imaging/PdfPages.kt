@@ -58,8 +58,14 @@ class PdfPages(file: File) : Closeable {
 
     companion object {
         /** Reconstruit les pages d'un PDF en images (pour modifier un ancien PDF). */
-        fun extractPages(pdf: File, longSidePx: Int, newFile: () -> File): List<File> = PdfPages(pdf).use { doc ->
+        fun extractPages(
+            pdf: File,
+            longSidePx: Int,
+            onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+            newFile: () -> File,
+        ): List<File> = PdfPages(pdf).use { doc ->
             (0 until doc.pageCount).map { i ->
+                onProgress(i, doc.pageCount)
                 val bmp = requireNotNull(doc.renderLongSide(i, longSidePx))
                 val f = newFile()
                 BitmapUtils.saveJpeg(bmp, f, 92)

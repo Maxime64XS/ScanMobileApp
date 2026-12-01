@@ -3,6 +3,7 @@ package fr.scanmobile.ui
 import android.app.Application
 import android.content.ComponentName
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,6 +17,7 @@ import fr.scanmobile.data.SessionStore
 import fr.scanmobile.data.SettingsStore
 import fr.scanmobile.imaging.BitmapUtils
 import fr.scanmobile.imaging.CaptureProcessor
+import fr.scanmobile.imaging.ImageImport
 import fr.scanmobile.imaging.PageEdits
 import fr.scanmobile.imaging.PageProcessor
 import fr.scanmobile.imaging.PdfPages
@@ -55,6 +57,10 @@ sealed interface UiEvent {
 
     /** Ouvre le partage : directement vers [direct] si connu, sinon le menu de partage d'Android. */
     data class SharePdf(val file: File, val title: String, val itemId: String, val direct: ComponentName?) : UiEvent
+
+    /** Ouvre le sélecteur de fichiers pour importer un PDF ou des photos. */
+    data object PickImport : UiEvent
+    data class OpenUrl(val url: String) : UiEvent
 }
 
 /** Taille estimée du PDF pour le mode choisi (calculée en arrière-plan). */
@@ -343,6 +349,96 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         scanTarget = ScanTarget.Append
     }
 
+    // ---------- Import (PDF ou photos venant d'une autre appli) ----------
+
+    /**
+     * Ajoute au brouillon les pages d'un ou plusieurs PDF ou photos, comme si on venait de les scanner.
+     * Un PDF importé seul dans un brouillon vide donne son nom au futur PDF.
+     */
+    fun importUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val resolver = app.contentResolver
+        val wasEmpty = pages.isEmpty()
+        viewModelScope.launch {
+            busy = "Import…"
+            var firstPdfName: String? = null
+            var pdfCount = 0
+            try {
+                val imported = withContext(Dispatchers.IO) {
+                    uris.flatMap { uri ->
+                        val name = displayName(uri)
+                        val type = resolver.getType(uri) ?: ""
+                        val isPdf = type == "application/pdf" || name.endsWith(".pdf", ignoreCase = true)
+                        if (isPdf) {
+                            pdfCount++
+                            if (firstPdfName == null) firstPdfName = name.removeSuffix(".pdf").removeSuffix(".PDF")
+                            importPdf(uri, name)
+                        } else {
+                            val bytes = resolver.openInputStream(uri).use { requireNotNull(it) { "Fichier illisible" }.readBytes() }
+                            val f = session.newPageFile()
+                            ImageImport.toPage(bytes, f)
+                            listOf(session.newPage(f))
+                        }
+                    }
+                }
+                if (imported.isEmpty()) {
+                    notify("Rien à importer")
+                    return@launch
+                }
+                if (wasEmpty && pdfCount == 1 && exportName.isBlank()) exportName = cleanName(firstPdfName ?: "")
+                updatePages(pages + imported)
+                screen = Screen.Editor
+                val n = imported.size
+                notify(
+                    if (wasEmpty) "$n page${if (n > 1) "s" else ""} importée${if (n > 1) "s" else ""}"
+                    else "$n page${if (n > 1) "s" else ""} ajoutée${if (n > 1) "s" else ""} à la fin du brouillon",
+                )
+            } catch (e: SecurityException) {
+                notify("Import impossible : PDF protégé par un mot de passe ?")
+            } catch (e: Exception) {
+                notify("Import impossible : ${e.message ?: e.javaClass.simpleName}")
+            } finally {
+                busy = null
+            }
+        }
+    }
+
+    /** Copie le PDF (le lecteur PDF d'Android a besoin d'un vrai fichier), puis le découpe en pages. */
+    private fun importPdf(uri: Uri, name: String): List<Page> {
+        val tmp = File(app.cacheDir, "import-${System.nanoTime()}.pdf")
+        try {
+            app.contentResolver.openInputStream(uri).use { input ->
+                requireNotNull(input) { "PDF illisible" }
+                tmp.outputStream().use { input.copyTo(it) }
+            }
+            val files = PdfPages.extractPages(tmp, 2200, onProgress = { done, total ->
+                busy = "Import de « $name » : ${done + 1}/$total"
+            }) { session.newPageFile() }
+            return files.map { session.newPage(it) }
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    private fun displayName(uri: Uri): String = runCatching {
+        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "document"
+
+    fun pickImport() {
+        eventChannel.trySend(UiEvent.PickImport)
+    }
+
+    fun openReleasesPage() {
+        eventChannel.trySend(UiEvent.OpenUrl(RELEASES_URL))
+    }
+
+    /** Version installée (affichée dans « Mise à jour »). */
+    val appVersion: String by lazy {
+        runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "?"
+    }
+
     // ---------- Édition des pages ----------
 
     private fun saveDraft() = session.save(pages, exportName, editingItem?.id)
@@ -620,6 +716,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        const val RELEASES_URL = "https://github.com/Maxime64XS/ScanMobileApp/releases/latest"
+
         private val forbidden = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
 
         /** Nom de fichier valide pour Windows. */

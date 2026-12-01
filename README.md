@@ -15,6 +15,11 @@ Appli Android perso pour **scanner des feuilles, ranger les pages, et envoyer le
   - option **Auto** : la photo part toute seule dès que la feuille ne bouge plus (retire la feuille et pose la suivante) ;
   - **Lampe** pour les endroits sombres.
 - **Scanner Google** toujours disponible (bouton « Google » dans la caméra, ou lien sur l'accueil) : recadrage page par page, ombres et doigts effacés, import depuis la galerie.
+- **Importer un PDF ou des photos** venant d'une autre appli (autre scanner, Fichiers, galerie), pour continuer comme si tu l'avais scanné :
+  - bouton **Importer un PDF ou des photos** sur l'accueil (ou **Importer** dans l'éditeur) ;
+  - ou depuis l'autre appli : **Partager → ScanMobile**, ou **Ouvrir avec → ScanMobile** pour un PDF ;
+  - un PDF est découpé en pages et son nom est repris ; les photos sont remises droites et recadrées sur la feuille ;
+  - s'il y a déjà un brouillon, les pages s'ajoutent à la fin.
 - **Éditeur de pages** :
   - réordonner : appui long sur une page puis glisser ;
   - tourner à gauche ou à droite ;
@@ -43,7 +48,7 @@ Appli Android perso pour **scanner des feuilles, ranger les pages, et envoyer le
 3. Autorise l'installation d'applis inconnues pour le navigateur, puis **Installer** (ou **Mettre à jour**).
    Si Play Protect prévient, choisis **Installer quand même**.
 
-À chaque modification poussée sur GitHub, une nouvelle version est construite automatiquement. Installe-la par-dessus l'ancienne : l'historique est conservé.
+**Mettre à jour** : menu ⋮ de l'accueil → **Mise à jour**. Il affiche la version installée et ouvre la page de téléchargement. Installe le nouvel APK **par-dessus** l'ancien : tes PDF, ton brouillon et tes réglages sont conservés, car toutes les versions sont signées avec la même clé. **Ne désinstalle pas** l'appli avant, ça effacerait tout.
 
 ## Conseils pour un contour bien détecté au scan
 
@@ -78,7 +83,7 @@ app/src/main/java/fr/scanmobile/
 ./gradlew testDebugUnitTest      # tests, dont un parcours complet de l'appli avec Robolectric
 ```
 
-`AppFlowTest` déroule tout le parcours sur PC, sans téléphone : import, retouches, insertion, compression, 1er envoi par le menu de partage, mémorisation de Lien avec Windows, modification d'un PDF récent, envoi en un appui, détection de la feuille. `CameraFlowTest` vérifie le scan rapide : photos à la suite, recadrage automatique, ordre des pages, insertion et remplacement. Les captures d'écran sont dans `app/build/screenshots/`.
+`AppFlowTest` déroule tout le parcours sur PC, sans téléphone : import, retouches, insertion, compression, 1er envoi par le menu de partage, mémorisation de Lien avec Windows, modification d'un PDF récent, envoi en un appui, détection de la feuille. `ImportFlowTest` vérifie l'import de photos partagées (remises droites, recadrées, dans l'ordre). `CameraFlowTest` vérifie le scan rapide : photos à la suite, recadrage automatique, ordre des pages, insertion et remplacement. Les captures d'écran sont dans `app/build/screenshots/`.
 
 ### Signature
 

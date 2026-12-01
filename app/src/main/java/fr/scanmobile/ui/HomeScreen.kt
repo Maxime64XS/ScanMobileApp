@@ -23,6 +23,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -61,9 +64,36 @@ import java.util.Locale
 @Composable
 fun HomeScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
     var confirmDiscard by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var showUpdate by remember { mutableStateOf(false) }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("ScanMobile", fontWeight = FontWeight.SemiBold) }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("ScanMobile", fontWeight = FontWeight.SemiBold) },
+                actions = {
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Menu")
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Importer un PDF ou des photos") },
+                                onClick = { menuOpen = false; vm.pickImport() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Scanner Google") },
+                                onClick = { menuOpen = false; vm.scanWithGoogle() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Mise à jour (version ${vm.appVersion})") },
+                                onClick = { menuOpen = false; showUpdate = true },
+                            )
+                        }
+                    }
+                },
+            )
+        },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         LazyColumn(
@@ -76,6 +106,7 @@ fun HomeScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
             item {
                 if (vm.pages.isNotEmpty()) {
                     DraftCard(vm, onDiscard = { confirmDiscard = true })
+                    TextButton(onClick = { vm.pickImport() }) { Text("Importer un PDF ou des photos dans ce brouillon") }
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
@@ -89,8 +120,11 @@ fun HomeScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
                             Spacer(Modifier.width(16.dp))
                             Text("Scanner des feuilles", style = MaterialTheme.typography.titleLarge)
                         }
-                        TextButton(onClick = { vm.scanWithGoogle() }) {
-                            Text("Utiliser le scanner Google (recadrage page par page)")
+                        OutlinedButton(
+                            onClick = { vm.pickImport() },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Importer un PDF ou des photos")
                         }
                         Text(
                             "Astuce : pose la feuille sur un fond sombre (table, classeur) pour que le contour soit bien détecté.",
@@ -128,6 +162,25 @@ fun HomeScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
                 )
             }
         }
+    }
+
+    if (showUpdate) {
+        AlertDialog(
+            onDismissRequest = { showUpdate = false },
+            title = { Text("Mise à jour") },
+            text = {
+                Text(
+                    "Version installée : ${vm.appVersion}\n\n" +
+                        "Télécharge la dernière version sur GitHub et installe-la par-dessus celle-ci : " +
+                        "tes PDF, ton brouillon et tes réglages sont conservés.\n\n" +
+                        "Ne désinstalle pas l'appli avant : ça effacerait tout.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showUpdate = false; vm.openReleasesPage() }) { Text("Ouvrir la page de téléchargement") }
+            },
+            dismissButton = { TextButton(onClick = { showUpdate = false }) { Text("Fermer") } },
+        )
     }
 
     if (confirmDiscard) {

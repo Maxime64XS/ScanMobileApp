@@ -4,6 +4,8 @@ import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -39,8 +41,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Choix de PDF ou de photos dans les fichiers du téléphone. */
+    private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        vm.importUris(uris)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) handleIncoming(intent)
         enableEdgeToEdge()
         setContent {
             ScanMobileTheme {
@@ -55,6 +63,8 @@ class MainActivity : ComponentActivity() {
                         when (event) {
                             is UiEvent.LaunchScanner -> launchScanner(event.pageLimit)
                             is UiEvent.SharePdf -> sharePdf(event.file, event.title, event.itemId, event.direct)
+                        UiEvent.PickImport -> importLauncher.launch(arrayOf("application/pdf", "image/*"))
+                        is UiEvent.OpenUrl -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(event.url)))
                         }
                     } catch (e: Exception) {
                         vm.notify("Action impossible : ${e.message ?: e.javaClass.simpleName}")
@@ -62,6 +72,29 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncoming(intent)
+    }
+
+    /** PDF ou photos reçus via « Partager » ou « Ouvrir avec » depuis une autre appli. */
+    fun handleIncoming(intent: Intent?) {
+        if (intent == null) return
+        val uris: List<Uri> = when (intent.action) {
+            Intent.ACTION_VIEW -> listOfNotNull(intent.data)
+            Intent.ACTION_SEND -> listOfNotNull(
+                if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM),
+            )
+            Intent.ACTION_SEND_MULTIPLE -> (
+                if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else @Suppress("DEPRECATION") intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                ).orEmpty()
+            else -> emptyList()
+        }
+        if (uris.isNotEmpty()) vm.importUris(uris)
     }
 
     override fun onResume() {
