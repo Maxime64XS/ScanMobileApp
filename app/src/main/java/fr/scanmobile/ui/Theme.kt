@@ -55,6 +55,13 @@ object AppIcons {
             "C5,18.1 5.9,19 7,19 L17,19 L17,23 L19,23 L19,19 L23,19 L23,17 Z",
     )
 
+    /** Disque à moitié rempli (contraste) : filtres. */
+    val Contrast = icon(
+        "contrast",
+        "M12,2 A10,10 0 1,0 12,22 A10,10 0 1,0 12,2 Z M12,4 A8,8 0 0,1 12,20 Z",
+        evenOdd = true,
+    )
+
     val Folder = icon(
         "folder",
         "M3,5 L10,5 L12,7 L21,7 L21,19 L3,19 Z",

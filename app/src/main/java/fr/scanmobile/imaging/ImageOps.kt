@@ -205,6 +205,25 @@ object ImageOps {
         return out
     }
 
+    /** Filtre « Gris » : ombres supprimées, papier blanc, en niveaux de gris. */
+    fun grayEnhanced(argb: IntArray, width: Int, height: Int): IntArray {
+        val lum = flattenBackground(luminance(argb), width, height)
+        val (black, white) = levels(lum)
+        return applyLevelsGray(lum, black, white)
+    }
+
+    /** Filtre « Noir & blanc » : chaque pixel devient noir ou blanc (seuil adaptatif). */
+    fun bitonal(argb: IntArray, width: Int, height: Int): IntArray {
+        val bits = bradleyBitonal(luminance(argb), width, height)
+        val rowBytes = (width + 7) / 8
+        return IntArray(width * height) { i ->
+            val x = i % width
+            val y = i / width
+            val white = (bits[y * rowBytes + (x shr 3)].toInt() and (0x80 ushr (x and 7))) != 0
+            if (white) -1 else (0xFF shl 24)
+        }
+    }
+
     fun deflate(data: ByteArray): ByteArray {
         val bos = ByteArrayOutputStream(data.size / 8 + 1024)
         DeflaterOutputStream(bos, Deflater(Deflater.BEST_COMPRESSION)).use { it.write(data) }

@@ -7,13 +7,33 @@ enum class QualityMode(
     val longSide: Int,
     val jpegQuality: Int,
 ) {
-    COULEUR("Couleur", "Stylos de couleur gardés, papier blanchi", 1800, 65),
-    GRIS("Gris", "Plus léger, papier bien blanc", 1800, 60),
+    COULEUR("Couleur", "Pages telles qu'affichées", 1800, 65),
+    GRIS("Gris", "Plus léger, papier blanchi", 1800, 60),
     NOIR_BLANC("Noir & blanc", "Le plus léger, idéal à l'encre", 2400, 0),
 }
 
-/** Une page du brouillon en cours. [fileName] change à chaque modification (rotation, recadrage). */
-data class Page(val id: String, val fileName: String)
+/** Rendu d'une page (comme les filtres d'un scanner). */
+enum class PageFilter(val label: String) {
+    ORIGINAL("Original"),
+    AMELIORE("Amélioré"),
+    GRIS("Gris"),
+    NOIR_BLANC("Noir & blanc"),
+}
+
+/**
+ * Une page du brouillon en cours.
+ * [fileName] = image affichée et envoyée (avec le filtre) ; [sourceName] = la même sans filtre
+ * (null si le filtre est « Original » : les deux sont alors le même fichier).
+ * Les noms changent à chaque modification (rotation, recadrage, filtre).
+ */
+data class Page(
+    val id: String,
+    val fileName: String,
+    val sourceName: String? = null,
+    val filter: PageFilter = PageFilter.ORIGINAL,
+) {
+    val source: String get() = sourceName ?: fileName
+}
 
 /** PENDING = PDF créé mais pas (encore) envoyé ; SENT = confié à une appli de partage. */
 enum class SendStatus { PENDING, SENT, FAILED, SHARED }

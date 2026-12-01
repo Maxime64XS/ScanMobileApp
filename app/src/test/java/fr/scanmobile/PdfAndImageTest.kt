@@ -142,6 +142,79 @@ class PdfAndImageTest {
         assertEquals(257f / h, c[5], 0.03f)
     }
 
+    /**
+     * Scène réaliste : feuille (éventuellement à lignes, avec marge rouge) posée de travers
+     * sur une table, avec du bruit (grain de la photo).
+     */
+    private fun scene(
+        w: Int, h: Int, quad: List<Pair<Float, Float>>,
+        paper: Triple<Int, Int, Int>, table: Triple<Int, Int, Int>,
+        noise: Int, ruled: Boolean = false, seed: Long = 1,
+    ): IntArray {
+        val rnd = java.util.Random(seed)
+        fun inside(x: Float, y: Float): Boolean {
+            var sign = 0
+            for (i in 0 until 4) {
+                val (x1, y1) = quad[i]
+                val (x2, y2) = quad[(i + 1) % 4]
+                val s = if ((x2 - x1) * (y - y1) - (y2 - y1) * (x - x1) > 0) 1 else -1
+                if (sign == 0) sign = s else if (s != sign) return false
+            }
+            return true
+        }
+        val (qx, qy) = quad[0]
+        return IntArray(w * h) { i ->
+            val x = (i % w).toFloat()
+            val y = (i / w).toFloat()
+            var (r, g, b) = if (inside(x, y)) paper else table
+            if (ruled && inside(x, y)) {
+                val ly = (y - qy).toInt()
+                if (ly > 20 && ly % 14 in 0..1) { r = 90; g = 110; b = 190 }       // lignes du cahier
+                if ((x - qx).toInt() in 28..29) { r = 220; g = 90; b = 90 }        // marge rouge
+            }
+            val n = if (noise > 0) rnd.nextInt(2 * noise + 1) - noise else 0
+            (0xFF shl 24) or ((r + n).coerceIn(0, 255) shl 16) or ((g + n).coerceIn(0, 255) shl 8) or (b + n).coerceIn(0, 255)
+        }
+    }
+
+    private fun assertCorners(expected: List<Pair<Float, Float>>, c: FloatArray?, w: Int, h: Int, tol: Float = 0.025f) {
+        requireNotNull(c) { "feuille non détectée" }
+        expected.forEachIndexed { i, (x, y) ->
+            assertEquals("x coin $i", x / w, c[2 * i], tol)
+            assertEquals("y coin $i", y / h, c[2 * i + 1], tol)
+        }
+    }
+
+    private val tilted = listOf(52f to 40f, 268f to 58f, 252f to 380f, 34f to 362f)
+
+    @Test
+    fun detectsWhiteSheetOnLightBeigeTable() {
+        // Écart de luminosité faible (l'ancienne méthode échouait), mais la couleur diffère
+        val img = scene(320, 420, tilted, Triple(240, 238, 234), Triple(222, 208, 186), noise = 5)
+        assertCorners(tilted, SheetDetector.detect(img, 320, 420), 320, 420)
+    }
+
+    @Test
+    fun detectsWhiteSheetOnWhiteTable() {
+        val img = scene(320, 420, tilted, Triple(246, 246, 244), Triple(230, 230, 229), noise = 3)
+        assertCorners(tilted, SheetDetector.detect(img, 320, 420), 320, 420, tol = 0.03f)
+    }
+
+    @Test
+    fun ignoresNotebookLinesAndFindsOuterEdge() {
+        val img = scene(320, 420, tilted, Triple(244, 243, 238), Triple(214, 204, 190), noise = 4, ruled = true)
+        val start = System.nanoTime()
+        val c = SheetDetector.detect(img, 320, 420)
+        println("Détection 320x420 : ${(System.nanoTime() - start) / 1_000_000} ms")
+        assertCorners(tilted, c, 320, 420)
+    }
+
+    @Test
+    fun noDetectionOnEmptyTable() {
+        val img = scene(320, 420, listOf(0f to 0f, 0f to 0f, 0f to 0f, 0f to 0f), Triple(240, 240, 240), Triple(214, 204, 190), noise = 6)
+        assertEquals(null, SheetDetector.detect(img, 320, 420))
+    }
+
     @Test
     fun levelsWhitenPaper() {
         val lum = ImageOps.luminance(fakeSheet(200, 280))

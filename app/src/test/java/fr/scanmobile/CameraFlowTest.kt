@@ -20,6 +20,7 @@ import fr.scanmobile.data.SendStatus
 import androidx.lifecycle.ViewModelProvider
 import fr.scanmobile.share.ChosenTargetReceiver
 import fr.scanmobile.share.ShareTargets
+import fr.scanmobile.data.PageFilter
 import fr.scanmobile.ui.MainViewModel
 import fr.scanmobile.ui.Screen
 import org.junit.Assert.assertEquals
@@ -144,6 +145,54 @@ class CameraFlowTest {
         assertTrue(size(vm.pageFile(vm.pages[2])).let { it.second > it.first && it.first != 600 })
         assertEquals(secondId, vm.pages[3].id)
 
+        // --- Feuille blanche sur une table claire : les bords sont trouvés grâce aux lignes ---
+        vm.goTo(Screen.Editor)
+        vm.scanNew()
+        vm.onPhotoCaptured(bytes("photo_table_claire_capteur.jpg"), 90, null)
+        vm.finishCamera()
+        waitUntil("photo table claire") { vm.screen == Screen.Editor && vm.pages.size == 6 }
+        val light = vm.pages[5]
+        val (lw, lh) = size(vm.pageFile(light))
+        println("Table claire : page ${lw}x$lh (photo 1500x2000, feuille ~1080x1490)")
+        assertTrue("recadrée sur la feuille : ${lw}x$lh", lw in 950..1200 && lh in 1350..1600)
+
+        // --- Filtres : « Amélioré » par défaut, l'original est gardé ---
+        assertEquals(PageFilter.AMELIORE, light.filter)
+        assertTrue(File(vm.pageFile(light).parentFile, light.sourceName!!).exists())
+
+        // --- Sélection multiple : 2 pages tournées, puis passées en noir et blanc, puis en original ---
+        vm.startSelection()
+        vm.toggleSelected(vm.pages[0].id)
+        vm.toggleSelected(vm.pages[5].id)
+        val before0 = size(vm.pageFile(vm.pages[0]))
+        val before5 = size(vm.pageFile(vm.pages[5]))
+        val ids = vm.selected
+        vm.rotateSelected(90)
+        waitUntil("rotation de la sélection") { vm.busy == null && size(vm.pageFile(vm.pages[0])) != before0 }
+        assertEquals(before0.second to before0.first, size(vm.pageFile(vm.pages[0])))
+        assertEquals(before5.second to before5.first, size(vm.pageFile(vm.pages[5])))
+        assertEquals(PageFilter.AMELIORE, vm.pages[5].filter) // le filtre suit la rotation
+        shot("15-selection")
+
+        vm.applyFilter(ids, PageFilter.NOIR_BLANC)
+        waitUntil("filtre noir et blanc") { vm.busy == null && vm.pages.filter { it.id in ids }.all { it.filter == PageFilter.NOIR_BLANC } }
+        val bw = BitmapFactory.decodeFile(vm.pageFile(vm.pages[5]).path)
+        val grays = (0 until 200).map { k -> bw.getPixel((k * 37) % bw.width, (k * 53) % bw.height) and 0xFF }
+        assertTrue("noir et blanc : ${grays.distinct().take(10)}", grays.all { it < 60 || it > 195 })
+        assertEquals(PageFilter.NOIR_BLANC, vm.defaultFilter) // devient le filtre des prochains scans
+
+        vm.applyFilter(ids, PageFilter.ORIGINAL)
+        waitUntil("retour à l'original") { vm.busy == null && vm.pages.filter { it.id in ids }.all { it.filter == PageFilter.ORIGINAL } }
+        assertEquals(null, vm.pages[5].sourceName)
+        val leftovers = vm.pageFile(vm.pages[0]).parentFile!!.listFiles()!!.size
+        val expected = vm.pages.sumOf { if (it.sourceName != null) 2L else 1L }.toInt()
+        assertEquals("pas de fichiers oubliés", expected, leftovers)
+
+        vm.deleteSelected()
+        assertEquals(4, vm.pages.size)
+        assertTrue(!vm.selectionMode)
+        vm.applyFilter(emptySet(), PageFilter.AMELIORE) // remet le filtre par défaut
+
         // --- Remplacer la page 4 : la caméra se ferme après une photo ---
         vm.goTo(Screen.PageView(3))
         val old = vm.pages[3]
@@ -151,7 +200,7 @@ class CameraFlowTest {
         assertTrue(vm.isReplacing)
         vm.onPhotoCaptured(photo, 90, null)
         waitUntil("remplacement") { vm.screen == Screen.PageView(3) && vm.pages[3].id != old.id }
-        assertEquals(5, vm.pages.size)
+        assertEquals(4, vm.pages.size)
         assertTrue(!vm.pageFile(old).exists())
     }
 }

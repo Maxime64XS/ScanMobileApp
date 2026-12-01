@@ -9,7 +9,7 @@ Appli Android perso pour **scanner des feuilles, ranger les pages, et envoyer le
 ## Ce que fait l'appli
 
 - **Scan rapide** avec le scanner de l'appli :
-  - la caméra reste ouverte et le contour de la feuille s'affiche en bleu en direct ;
+  - la caméra reste ouverte et le contour de la feuille s'affiche en bleu en direct. Il est trouvé à partir des **bords droits de la feuille** (écarts de luminosité et de couleur), ce qui marche aussi sur une table claire ; les lignes d'un cahier ne sont pas confondues avec le bord ;
   - chaque photo est recadrée automatiquement en arrière-plan : on enchaîne les pages sans écran intermédiaire ;
   - **Terminer** mène aux pages pour vérifier et corriger ;
   - option **Auto** : la photo part toute seule dès que la feuille ne bouge plus (retire la feuille et pose la suivante) ;
@@ -20,7 +20,9 @@ Appli Android perso pour **scanner des feuilles, ranger les pages, et envoyer le
   - ou depuis l'autre appli : **Partager → ScanMobile**, ou **Ouvrir avec → ScanMobile** pour un PDF ;
   - un PDF est découpé en pages et son nom est repris ; les photos sont remises droites et recadrées sur la feuille ;
   - s'il y a déjà un brouillon, les pages s'ajoutent à la fin.
+- **Filtres** par page : **Original**, **Amélioré** (papier blanc, ombres effacées, couleurs gardées), **Gris**, **Noir & blanc**. Les nouveaux scans reçoivent le dernier filtre choisi (Amélioré au départ). L'original est toujours gardé : on peut changer d'avis sans perte.
 - **Éditeur de pages** :
+  - **Sélectionner** : coche plusieurs pages (ou « Toutes ») puis tourne-les, change leur filtre ou supprime-les d'un coup ;
   - réordonner : appui long sur une page puis glisser ;
   - tourner à gauche ou à droite ;
   - **rogner**, avec **détection automatique de la feuille** : les 4 coins se placent tout seuls, avec une loupe pour ajuster et correction de la perspective ;
@@ -28,9 +30,9 @@ Appli Android perso pour **scanner des feuilles, ranger les pages, et envoyer le
   - remplacer une page ratée en la re-scannant ;
   - supprimer, avec « Annuler » juste après ;
   - ajouter des pages à la fin.
-- **Compression** adaptée aux feuilles manuscrites :
-  - **Couleur** (par défaut) : stylos de couleur gardés, papier blanchi, ombres effacées ;
-  - **Gris** : plus léger ;
+- **Compression** du PDF :
+  - **Couleur** (par défaut) : les pages telles qu'affichées (avec leur filtre) ;
+  - **Gris** : plus léger, papier blanchi ;
   - **Noir & blanc** : le plus léger, quelques dizaines de ko par page.
 
   La taille exacte du PDF s'affiche avant l'envoi.
@@ -52,7 +54,7 @@ Appli Android perso pour **scanner des feuilles, ranger les pages, et envoyer le
 
 ## Conseils pour un contour bien détecté au scan
 
-- Pose la feuille sur un **fond sombre et uni** (table foncée, classeur, sous-main) : c'est ce qui aide le plus, surtout pour le scan rapide, qui repère la feuille parce qu'elle est plus claire que le fond. Sur une table blanche, la page est gardée entière et tu peux la rogner ensuite.
+- Un **fond différent de la feuille** aide toujours (table foncée, classeur). Sur une table claire, le scan rapide se repère aux bords droits de la feuille : garde les 4 bords dans l'image, bien éclairés. Si rien n'est trouvé, la page est gardée entière et tu peux la rogner ensuite.
 - **Bonne lumière**, sans ton ombre sur la feuille. Tiens le téléphone bien à plat au-dessus.
 - Dans le scanner de Google, après la photo, le bouton **Rogner** permet d'ajuster les coins **sur la photo complète**. C'est le meilleur moment pour corriger un mauvais contour.
 - Si le scanner a laissé un bout de table autour de la feuille, **Rogner** dans ScanMobile détecte la feuille tout seul.

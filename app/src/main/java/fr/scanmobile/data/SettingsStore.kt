@@ -13,6 +13,13 @@ class SettingsStore(context: Context) {
             ?: QualityMode.COULEUR
         set(value) = prefs.edit { putString("mode", value.name) }
 
+    /** Filtre appliqué aux nouvelles pages scannées (le dernier choisi). */
+    var defaultFilter: PageFilter
+        get() = prefs.getString("filter", null)
+            ?.let { name -> PageFilter.entries.firstOrNull { it.name == name } }
+            ?: PageFilter.AMELIORE
+        set(value) = prefs.edit { putString("filter", value.name) }
+
     /** Scanner maison : photo prise toute seule quand la feuille est stable. */
     var autoCapture: Boolean
         get() = prefs.getBoolean("autoCapture", false)

@@ -97,12 +97,9 @@ class PageProcessor(private val cacheDir: File, private val scope: CoroutineScop
         val data: ByteArray
         when (mode) {
             QualityMode.COULEUR -> {
-                val px = IntArray(w * h)
-                bitmap.getPixels(px, 0, w, 0, 0, w, h)
-                val color = Bitmap.createBitmap(ImageOps.flattenColor(px, w, h), w, h, Bitmap.Config.ARGB_8888)
+                // Le rendu (filtre) est choisi page par page : ici on compresse simplement
                 kind = ImageKind.JPEG
-                data = color.toJpeg(mode.jpegQuality)
-                color.recycle()
+                data = bitmap.toJpeg(mode.jpegQuality)
             }
             QualityMode.GRIS -> {
                 val lum = ImageOps.flattenBackground(bitmap.luminance(), w, h)

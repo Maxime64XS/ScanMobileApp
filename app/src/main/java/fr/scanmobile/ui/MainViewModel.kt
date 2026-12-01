@@ -12,11 +12,13 @@ import androidx.lifecycle.viewModelScope
 import fr.scanmobile.data.OutboxItem
 import fr.scanmobile.data.OutboxStore
 import fr.scanmobile.data.Page
+import fr.scanmobile.data.PageFilter
 import fr.scanmobile.data.QualityMode
 import fr.scanmobile.data.SessionStore
 import fr.scanmobile.data.SettingsStore
 import fr.scanmobile.imaging.BitmapUtils
 import fr.scanmobile.imaging.CaptureProcessor
+import fr.scanmobile.imaging.Filters
 import fr.scanmobile.imaging.ImageImport
 import fr.scanmobile.imaging.PageEdits
 import fr.scanmobile.imaging.PageProcessor
@@ -121,7 +123,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val events = eventChannel.receiveAsFlow()
 
     private var scanTarget: ScanTarget = ScanTarget.Append
-    private var lastDeleted: Pair<Int, Page>? = null
+    private var lastDeleted: List<Pair<Int, Page>> = emptyList()
     private var warmJob: Job? = null
     private var sendJob: Job? = null
     private var cameraReturn: Screen = Screen.Home
@@ -155,7 +157,13 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         val current = screen
         screen = when (current) {
             Screen.Home -> return false
-            Screen.Editor -> Screen.Home
+            Screen.Editor -> {
+                if (selectionMode) {
+                    endSelection()
+                    return true
+                }
+                Screen.Home
+            }
             is Screen.PageView -> Screen.Editor
             is Screen.Crop -> Screen.PageView(pages.indexOfFirst { it.id == current.pageId }.coerceAtLeast(0))
             Screen.Export -> {
@@ -231,11 +239,12 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             captureMutex.withLock {
                 try {
                     val file = session.newPageFile()
-                    withContext(Dispatchers.Default) {
+                    val page = withContext(Dispatchers.Default) {
                         CaptureProcessor.process(jpeg, rotationDegrees, liveCorners, file)
+                        makePage(file, defaultFilter)
                     }
-                    addCapturedPage(session.newPage(file))
-                    lastCapture = file
+                    addCapturedPage(page)
+                    lastCapture = session.fileOf(page)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -377,7 +386,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                             val bytes = resolver.openInputStream(uri).use { requireNotNull(it) { "Fichier illisible" }.readBytes() }
                             val f = session.newPageFile()
                             ImageImport.toPage(bytes, f)
-                            listOf(session.newPage(f))
+                            listOf(makePage(f, defaultFilter))
                         }
                     }
                 }
@@ -453,6 +462,19 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         val f = session.fileOf(page)
         processor.forget(f)
         f.delete()
+        page.sourceName?.let { java.io.File(session.pagesDir, it).delete() }
+    }
+
+    /** Filtre appliqué aux nouvelles pages (le dernier choisi). */
+    var defaultFilter by mutableStateOf(settingsStore.defaultFilter)
+        private set
+
+    /** Crée une page à partir de son image sans filtre (à appeler hors du thread principal). */
+    private fun makePage(source: File, filter: PageFilter, id: String = java.util.UUID.randomUUID().toString()): Page {
+        if (filter == PageFilter.ORIGINAL) return Page(id, source.name)
+        val display = session.newPageFile()
+        Filters.render(source, filter, display)
+        return Page(id, display.name, source.name, filter)
     }
 
     fun movePage(from: Int, to: Int) {
@@ -462,24 +484,110 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         updatePages(list, recompute = false)
     }
 
-    fun deletePage(pageId: String) {
-        val idx = pages.indexOfFirst { it.id == pageId }
-        if (idx < 0) return
-        lastDeleted?.let { dropFile(it.second) }
-        val page = pages[idx]
-        lastDeleted = idx to page
-        updatePages(pages.filterNot { it.id == pageId })
+    fun deletePage(pageId: String) = deletePages(setOf(pageId))
+
+    private fun deletePages(ids: Set<String>) {
+        val removed = pages.withIndex().filter { it.value.id in ids }.map { it.index to it.value }
+        if (removed.isEmpty()) return
+        lastDeleted.forEach { dropFile(it.second) }
+        lastDeleted = removed
+        updatePages(pages.filterNot { it.id in ids })
         if (pages.isEmpty() && screen is Screen.PageView) screen = Screen.Editor
-        messageChannel.trySend(UiMessage("Page ${idx + 1} supprimée", "Annuler") { undoDelete() })
+        val text = if (removed.size == 1) "Page ${removed[0].first + 1} supprimée" else "${removed.size} pages supprimées"
+        messageChannel.trySend(UiMessage(text, "Annuler") { undoDelete() })
     }
 
     private fun undoDelete() {
-        val (idx, page) = lastDeleted ?: return
-        lastDeleted = null
-        if (!session.fileOf(page).exists()) return
+        val restored = lastDeleted.filter { session.fileOf(it.second).exists() }
+        lastDeleted = emptyList()
+        if (restored.isEmpty()) return
         val list = pages.toMutableList()
-        list.add(idx.coerceAtMost(list.size), page)
+        restored.sortedBy { it.first }.forEach { (idx, page) -> list.add(idx.coerceAtMost(list.size), page) }
         updatePages(list)
+    }
+
+    // ---------- Sélection de plusieurs pages ----------
+
+    var selectionMode by mutableStateOf(false)
+        private set
+    var selected by mutableStateOf(emptySet<String>())
+        private set
+
+    fun startSelection() {
+        selectionMode = true
+        selected = emptySet()
+    }
+
+    fun endSelection() {
+        selectionMode = false
+        selected = emptySet()
+    }
+
+    fun toggleSelected(pageId: String) {
+        selected = if (pageId in selected) selected - pageId else selected + pageId
+    }
+
+    fun selectAll() {
+        selected = if (selected.size == pages.size) emptySet() else pages.map { it.id }.toSet()
+    }
+
+    fun rotateSelected(degrees: Int) = batchEdit(selected, "Rotation") { page ->
+        val target = session.newPageFile()
+        PageEdits.rotate(session.sourceOf(page), target, degrees)
+        makePage(target, page.filter, page.id)
+    }
+
+    fun deleteSelected() {
+        deletePages(selected)
+        endSelection()
+    }
+
+    /** Change le filtre des pages données ; il devient aussi le filtre des prochains scans. */
+    fun applyFilter(ids: Set<String>, filter: PageFilter) {
+        defaultFilter = filter
+        settingsStore.defaultFilter = filter
+        val todo = pages.filter { it.id in ids && it.filter != filter }.map { it.id }.toSet()
+        if (todo.isEmpty()) return
+        batchEdit(todo, "Filtre « ${filter.label} »") { page ->
+            makePage(session.sourceOf(page), filter, page.id)
+        }
+    }
+
+    /**
+     * Applique [op] à chaque page de [ids], une par une (mémoire limitée), avec la progression.
+     * [op] renvoie la nouvelle version de la page ; les anciens fichiers inutiles sont supprimés.
+     */
+    private fun batchEdit(ids: Set<String>, label: String, op: (Page) -> Page) {
+        val targets = pages.filter { it.id in ids }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                targets.forEachIndexed { i, page ->
+                    busy = if (targets.size > 1) "$label ${i + 1}/${targets.size}…" else "$label…"
+                    val edited = withContext(Dispatchers.Default) { op(page) }
+                    val idx = pages.indexOfFirst { it.id == page.id }
+                    if (idx >= 0) {
+                        val list = pages.toMutableList().also { it[idx] = edited }
+                        updatePages(list)
+                        // Garde l'original s'il sert encore (changement de filtre)
+                        val keep = setOfNotNull(edited.fileName, edited.sourceName)
+                        listOfNotNull(page.fileName, page.sourceName).filter { it !in keep }.forEach {
+                            val f = java.io.File(session.pagesDir, it)
+                            processor.forget(f)
+                            f.delete()
+                        }
+                    } else {
+                        dropFile(edited)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                notify("Modification impossible : ${e.message}")
+            } finally {
+                busy = null
+            }
+        }
     }
 
     fun rotatePage(pageId: String, degrees: Int) = editPage(pageId, "Rotation…") { src, dst ->
@@ -497,13 +605,16 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             busy = label
             try {
                 val target = session.newPageFile()
-                withContext(Dispatchers.Default) { op(session.fileOf(page), target) }
+                val edited = withContext(Dispatchers.Default) {
+                    op(session.sourceOf(page), target)
+                    makePage(target, page.filter, page.id)
+                }
                 val idx = pages.indexOfFirst { it.id == pageId }
                 if (idx >= 0) {
-                    updatePages(pages.toMutableList().also { it[idx] = page.copy(fileName = target.name) })
+                    updatePages(pages.toMutableList().also { it[idx] = edited })
                     dropFile(page)
                 } else {
-                    target.delete()
+                    dropFile(edited)
                 }
             } catch (e: Exception) {
                 notify("Modification impossible : ${e.message}")
@@ -523,7 +634,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         warmJob?.cancel()
         processor.clear()
         session.clear()
-        lastDeleted = null
+        lastDeleted = emptyList()
+        selectionMode = false
+        selected = emptySet()
         pages = emptyList()
         exportName = ""
         editingItem = null

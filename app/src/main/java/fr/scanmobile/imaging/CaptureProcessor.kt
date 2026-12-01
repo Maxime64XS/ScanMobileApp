@@ -46,7 +46,8 @@ object CaptureProcessor {
     }
 
     private fun detect(bmp: Bitmap): FloatArray? {
-        val scale = 320f / maxOf(bmp.width, bmp.height)
+        // 640 px : assez fin pour placer les coins précisément, et rapide
+        val scale = 640f / maxOf(bmp.width, bmp.height)
         val w = (bmp.width * scale).toInt().coerceAtLeast(16)
         val h = (bmp.height * scale).toInt().coerceAtLeast(16)
         val small = Bitmap.createScaledBitmap(bmp, w, h, true)

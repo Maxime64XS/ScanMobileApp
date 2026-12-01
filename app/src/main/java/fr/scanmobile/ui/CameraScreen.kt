@@ -478,19 +478,34 @@ private fun CameraChip(label: String, selected: Boolean, enabled: Boolean = true
 /** Analyse une image de l'aperçu : cherche la feuille sur le canal de luminance (Y), en petit. */
 private fun analyzeFrame(image: ImageProxy, out: MutableStateFlow<Detection>) {
     try {
-        val plane = image.planes[0]
-        val buffer = plane.buffer
-        val rowStride = plane.rowStride
-        val pixelStride = plane.pixelStride
+        val yPlane = image.planes[0]
+        val yBuf = yPlane.buffer
         val step = max(1, max(image.width, image.height) / 240)
         val w = image.width / step
         val h = image.height / step
         val lum = IntArray(w * h)
         for (y in 0 until h) {
-            val row = y * step * rowStride
-            for (x in 0 until w) lum[y * w + x] = buffer.get(row + x * step * pixelStride).toInt() and 0xFF
+            val row = y * step * yPlane.rowStride
+            for (x in 0 until w) lum[y * w + x] = yBuf.get(row + x * step * yPlane.pixelStride).toInt() and 0xFF
         }
-        val corners = SheetDetector.detectLuminance(lum, w, h, maxArea = 0.98f)
+        // Couleur (U = Cb, V = Cr, à demi-résolution) : distingue une feuille blanche d'une table claire
+        var cb: IntArray? = null
+        var cr: IntArray? = null
+        if (image.planes.size >= 3) {
+            val u = image.planes[1]
+            val v = image.planes[2]
+            cb = IntArray(w * h)
+            cr = IntArray(w * h)
+            for (y in 0 until h) {
+                val uvY = (y * step) / 2
+                for (x in 0 until w) {
+                    val uvX = (x * step) / 2
+                    cb[y * w + x] = u.buffer.get(uvY * u.rowStride + uvX * u.pixelStride).toInt() and 0xFF
+                    cr[y * w + x] = v.buffer.get(uvY * v.rowStride + uvX * v.pixelStride).toInt() and 0xFF
+                }
+            }
+        }
+        val corners = SheetDetector.detectYuv(lum, cb, cr, w, h, maxArea = 0.98f)
             ?.let { QuadMath.rotate(it, image.imageInfo.rotationDegrees) }
         out.value = Detection(corners, System.currentTimeMillis())
     } catch (e: Exception) {
