@@ -8,7 +8,13 @@ Appli Android perso pour **scanner des feuilles, ranger les pages, et envoyer le
 
 ## Ce que fait l'appli
 
-- **Scan** avec le scanner de documents de Google : bords détectés, perspective corrigée, ombres et doigts effacés. Plusieurs pages à la suite, et import possible depuis la galerie.
+- **Scan rapide** avec le scanner de l'appli :
+  - la caméra reste ouverte et le contour de la feuille s'affiche en bleu en direct ;
+  - chaque photo est recadrée automatiquement en arrière-plan : on enchaîne les pages sans écran intermédiaire ;
+  - **Terminer** mène aux pages pour vérifier et corriger ;
+  - option **Auto** : la photo part toute seule dès que la feuille ne bouge plus (retire la feuille et pose la suivante) ;
+  - **Lampe** pour les endroits sombres.
+- **Scanner Google** toujours disponible (bouton « Google » dans la caméra, ou lien sur l'accueil) : recadrage page par page, ombres et doigts effacés, import depuis la galerie.
 - **Éditeur de pages** :
   - réordonner : appui long sur une page puis glisser ;
   - tourner à gauche ou à droite ;
@@ -41,7 +47,7 @@ Appli Android perso pour **scanner des feuilles, ranger les pages, et envoyer le
 
 ## Conseils pour un contour bien détecté au scan
 
-- Pose la feuille sur un **fond sombre et uni** (table foncée, classeur, sous-main) : c'est ce qui aide le plus.
+- Pose la feuille sur un **fond sombre et uni** (table foncée, classeur, sous-main) : c'est ce qui aide le plus, surtout pour le scan rapide, qui repère la feuille parce qu'elle est plus claire que le fond. Sur une table blanche, la page est gardée entière et tu peux la rogner ensuite.
 - **Bonne lumière**, sans ton ombre sur la feuille. Tiens le téléphone bien à plat au-dessus.
 - Dans le scanner de Google, après la photo, le bouton **Rogner** permet d'ajuster les coins **sur la photo complète**. C'est le meilleur moment pour corriger un mauvais contour.
 - Si le scanner a laissé un bout de table autour de la feuille, **Rogner** dans ScanMobile détecte la feuille tout seul.
@@ -59,10 +65,10 @@ Appli Android perso pour **scanner des feuilles, ranger les pages, et envoyer le
 app/src/main/java/fr/scanmobile/
 ├── MainActivity.kt          scanner, menu de partage, envoi direct
 ├── data/                    brouillon, historique (PDF + miniature + pages d'origine), réglages
-├── imaging/                 compression, ombres, rotation, recadrage, détection de la feuille, lecture de PDF
+├── imaging/                 compression, ombres, rotation, recadrage, détection de la feuille, photos de la caméra, lecture de PDF
 ├── pdf/PdfWriter.kt         écriture du PDF
 ├── share/                   mémorisation de l'appli de partage
-└── ui/                      écrans Compose + MainViewModel
+└── ui/                      écrans Compose (dont la caméra CameraX) + MainViewModel
 ```
 
 ### Construire et tester
@@ -72,7 +78,7 @@ app/src/main/java/fr/scanmobile/
 ./gradlew testDebugUnitTest      # tests, dont un parcours complet de l'appli avec Robolectric
 ```
 
-`AppFlowTest` déroule tout le parcours sur PC, sans téléphone : import, retouches, insertion, compression, 1er envoi par le menu de partage, mémorisation de Lien avec Windows, modification d'un PDF récent, envoi en un appui, détection de la feuille. Il enregistre des captures d'écran dans `app/build/screenshots/`.
+`AppFlowTest` déroule tout le parcours sur PC, sans téléphone : import, retouches, insertion, compression, 1er envoi par le menu de partage, mémorisation de Lien avec Windows, modification d'un PDF récent, envoi en un appui, détection de la feuille. `CameraFlowTest` vérifie le scan rapide : photos à la suite, recadrage automatique, ordre des pages, insertion et remplacement. Les captures d'écran sont dans `app/build/screenshots/`.
 
 ### Signature
 

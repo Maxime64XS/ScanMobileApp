@@ -12,9 +12,13 @@ object SheetDetector {
      * @return 8 valeurs normalisées 0..1 (haut-gauche, haut-droite, bas-droite, bas-gauche ; x puis y),
      * ou null si aucune feuille nette n'est trouvée, ou si la feuille occupe déjà toute l'image.
      */
-    fun detect(argb: IntArray, width: Int, height: Int): FloatArray? {
+    fun detect(argb: IntArray, width: Int, height: Int, maxArea: Float = 0.93f): FloatArray? =
+        detectLuminance(ImageOps.luminance(argb), width, height, maxArea)
+
+    /** Même chose à partir de la luminance (0..255), ex. le canal Y d'une image de la caméra. */
+    fun detectLuminance(luminance: IntArray, width: Int, height: Int, maxArea: Float = 0.93f): FloatArray? {
         if (width < 16 || height < 16) return null
-        val lum = smooth(ImageOps.luminance(argb), width, height)
+        val lum = smooth(luminance, width, height)
 
         // Seuil d'Otsu : sépare « clair » (papier) et « sombre » (fond)
         val hist = IntArray(256)
@@ -94,7 +98,7 @@ object SheetDetector {
         }
         val area = quadArea(out)
         // Trop petit = pas une feuille ; presque toute l'image = déjà bien recadré
-        if (area < 0.15f || area > 0.93f) return null
+        if (area < 0.15f || area > maxArea) return null
         return out
     }
 

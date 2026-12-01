@@ -100,6 +100,13 @@ dependencies {
     // Scanner de documents de Google (détection des bords, recadrage, filtres)
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
 
+    // Scanner maison : caméra en continu, contour détecté en direct
+    val camerax = "1.4.2"
+    implementation("androidx.camera:camera-core:$camerax")
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
+
     // Miniatures
     implementation("io.coil-kt:coil-compose:2.7.0")
     // Glisser-déposer pour réordonner les pages

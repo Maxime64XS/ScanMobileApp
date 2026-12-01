@@ -27,6 +27,14 @@ object PageEdits {
      */
     fun cropQuad(source: File, target: File, corners: FloatArray) {
         val src = BitmapUtils.decodeFull(source)
+        val out = warp(src, corners)
+        BitmapUtils.saveJpeg(out, target)
+        out.recycle()
+        src.recycle()
+    }
+
+    /** Redresse la zone délimitée par [corners] (normalisés 0..1) en une image rectangulaire. */
+    fun warp(src: Bitmap, corners: FloatArray): Bitmap {
         val pts = FloatArray(8) { i -> corners[i] * if (i % 2 == 0) src.width else src.height }
         fun dist(a: Int, b: Int) = hypot(pts[2 * a] - pts[2 * b], pts[2 * a + 1] - pts[2 * b + 1])
         val outW = max(dist(0, 1), dist(3, 2)).toInt().coerceAtLeast(16)
@@ -40,8 +48,6 @@ object PageEdits {
             drawColor(Color.WHITE)
             drawBitmap(src, matrix, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
         }
-        BitmapUtils.saveJpeg(out, target)
-        out.recycle()
-        src.recycle()
+        return out
     }
 }

@@ -15,7 +15,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
-import androidx.test.core.app.ApplicationProvider
 import fr.scanmobile.data.QualityMode
 import fr.scanmobile.data.SendStatus
 import androidx.lifecycle.ViewModelProvider
@@ -47,7 +46,7 @@ class AppFlowTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
-    private val app: Application get() = ApplicationProvider.getApplicationContext()
+    private val app: Application get() = compose.activity.application
     private val shotsDir = File("build/screenshots").apply { mkdirs() }
 
     private fun waitUntil(what: String, timeoutMs: Long = 60_000, cond: () -> Boolean) {
@@ -79,8 +78,7 @@ class AppFlowTest {
         return Uri.fromFile(f)
     }
 
-    @Test
-    fun fullFlow() {
+    private fun warmUpGraphics() {
         // Robolectric : initialise le moteur graphique natif sur le thread principal
         // (sinon il plante s'il démarre depuis un thread d'arrière-plan).
         run {
@@ -93,7 +91,13 @@ class AppFlowTest {
             Canvas(Bitmap.createBitmap(50, 50, Bitmap.Config.ARGB_8888)).drawBitmap(b, android.graphics.Matrix(), null)
         }
 
+    }
+
+    @Test
+    fun fullFlow() {
+        warmUpGraphics()
         val vm = ViewModelProvider(compose.activity)[MainViewModel::class.java]
+        vm.discardDraft() // indépendant des autres tests
         shot("01-accueil-premier-lancement")
 
         // --- Résultat du scanner : 4 pages ---
@@ -178,7 +182,8 @@ class AppFlowTest {
         assertEquals(3, firstPdf.pageCount)
         assertTrue("miniature", firstPdf.thumbPath != null)
         assertTrue(vm.pages.isEmpty())
-        val pdf = File(app.filesDir, "outbox/${firstPdf.id}/Maths - TD3 suites.pdf")
+        val pdf = vm.pdfFile(firstPdf)
+        assertEquals("Maths - TD3 suites.pdf", pdf.name)
         assertTrue(pdf.exists())
         pdf.copyTo(File(shotsDir, "resultat.pdf"), overwrite = true)
 
@@ -227,7 +232,7 @@ class AppFlowTest {
         val secondPdf = vm.history.first()
         assertEquals(2, secondPdf.pageCount)
         assertEquals("Lien avec Windows", secondPdf.sharedWith)
-        assertTrue("l'ancienne version est remplacée", !File(app.filesDir, "outbox/${firstPdf.id}").exists())
+        assertTrue("l'ancienne version est remplacée", !vm.pdfFile(firstPdf).exists())
 
         // --- Rogner : détection automatique d'une feuille posée de travers sur une table ---
         vm.onScanResult(listOf(resourceToFile("photo_table.jpg")))

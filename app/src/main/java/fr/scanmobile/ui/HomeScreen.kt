@@ -89,6 +89,9 @@ fun HomeScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
                             Spacer(Modifier.width(16.dp))
                             Text("Scanner des feuilles", style = MaterialTheme.typography.titleLarge)
                         }
+                        TextButton(onClick = { vm.scanWithGoogle() }) {
+                            Text("Utiliser le scanner Google (recadrage page par page)")
+                        }
                         Text(
                             "Astuce : pose la feuille sur un fond sombre (table, classeur) pour que le contour soit bien détecté.",
                             style = MaterialTheme.typography.bodySmall,

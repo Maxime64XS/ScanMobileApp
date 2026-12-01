@@ -15,6 +15,7 @@ import fr.scanmobile.data.QualityMode
 import fr.scanmobile.data.SessionStore
 import fr.scanmobile.data.SettingsStore
 import fr.scanmobile.imaging.BitmapUtils
+import fr.scanmobile.imaging.CaptureProcessor
 import fr.scanmobile.imaging.PageEdits
 import fr.scanmobile.imaging.PageProcessor
 import fr.scanmobile.imaging.PdfPages
@@ -31,6 +32,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -42,6 +45,9 @@ sealed interface Screen {
     data class Crop(val pageId: String) : Screen
     data object Export : Screen
     data class Preview(val itemId: String) : Screen
+
+    /** Scanner maison : caméra en continu. */
+    data object Camera : Screen
 }
 
 sealed interface UiEvent {
@@ -112,6 +118,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private var lastDeleted: Pair<Int, Page>? = null
     private var warmJob: Job? = null
     private var sendJob: Job? = null
+    private var cameraReturn: Screen = Screen.Home
+    private val captureMutex = Mutex()
 
     init {
         session.deleteOrphans(pages)
@@ -149,26 +157,140 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 Screen.Editor
             }
             is Screen.Preview -> Screen.Home
+            Screen.Camera -> {
+                finishCamera()
+                return true
+            }
         }
         return true
     }
 
     // ---------- Scan ----------
 
-    fun scanNew() {
-        scanTarget = ScanTarget.Append
-        eventChannel.trySend(UiEvent.LaunchScanner(null))
-    }
+    /** Nouveau scan (ou pages à ajouter à la fin du brouillon). */
+    fun scanNew() = openCamera(ScanTarget.Append)
 
-    fun replacePage(pageId: String) {
-        scanTarget = ScanTarget.Replace(pageId)
-        eventChannel.trySend(UiEvent.LaunchScanner(1))
-    }
+    /** Re-scanne une page ratée : la caméra se ferme après une photo. */
+    fun replacePage(pageId: String) = openCamera(ScanTarget.Replace(pageId))
 
     /** Scanne des pages oubliées et les place juste après [pageId]. */
-    fun insertAfter(pageId: String) {
-        scanTarget = ScanTarget.InsertAfter(pageId)
-        eventChannel.trySend(UiEvent.LaunchScanner(null))
+    fun insertAfter(pageId: String) = openCamera(ScanTarget.InsertAfter(pageId))
+
+    private fun openCamera(target: ScanTarget) {
+        scanTarget = target
+        cameraReturn = screen
+        capturedInSession = 0
+        screen = Screen.Camera
+    }
+
+    /** La caméra est ouverte pour remplacer une seule page. */
+    val isReplacing: Boolean get() = scanTarget is ScanTarget.Replace
+
+    /** Passe au scanner de Google (recadrage page par page) pour la même opération. */
+    fun scanWithGoogle() {
+        val limit = if (scanTarget is ScanTarget.Replace) 1 else null
+        if (screen == Screen.Camera) screen = cameraReturn
+        eventChannel.trySend(UiEvent.LaunchScanner(limit))
+    }
+
+    /** Nombre de pages prises depuis l'ouverture de la caméra. */
+    var capturedInSession by mutableStateOf(0)
+        private set
+
+    /** Photos en cours de recadrage. */
+    var pendingCaptures by mutableStateOf(0)
+        private set
+
+    /** Dernière page prise (miniature dans la caméra). */
+    var lastCapture by mutableStateOf<File?>(null)
+        private set
+
+    var autoCapture by mutableStateOf(settingsStore.autoCapture)
+        private set
+
+    fun toggleAutoCapture() {
+        autoCapture = !autoCapture
+        settingsStore.autoCapture = autoCapture
+    }
+
+    /**
+     * Photo prise par le scanner maison : recadrée en arrière-plan, sans bloquer la caméra.
+     * Les photos sont traitées dans l'ordre (verrou équitable), donc les pages restent dans l'ordre.
+     */
+    fun onPhotoCaptured(jpeg: ByteArray, rotationDegrees: Int, liveCorners: FloatArray?) {
+        pendingCaptures++
+        capturedInSession++
+        val isReplace = scanTarget is ScanTarget.Replace
+        viewModelScope.launch {
+            captureMutex.withLock {
+                try {
+                    val file = session.newPageFile()
+                    withContext(Dispatchers.Default) {
+                        CaptureProcessor.process(jpeg, rotationDegrees, liveCorners, file)
+                    }
+                    addCapturedPage(session.newPage(file))
+                    lastCapture = file
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    capturedInSession--
+                    notify("Photo inutilisable : ${e.message}")
+                } finally {
+                    pendingCaptures--
+                }
+            }
+        }
+        if (isReplace) finishCamera()
+    }
+
+    private fun addCapturedPage(page: Page) {
+        when (val t = scanTarget) {
+            ScanTarget.Append -> updatePages(pages + page)
+            is ScanTarget.InsertAfter -> {
+                val idx = pages.indexOfFirst { it.id == t.pageId }
+                if (idx < 0) {
+                    updatePages(pages + page)
+                } else {
+                    updatePages(pages.take(idx + 1) + page + pages.drop(idx + 1))
+                }
+                // La page suivante ira après celle-ci
+                scanTarget = ScanTarget.InsertAfter(page.id)
+            }
+            is ScanTarget.Replace -> {
+                val idx = pages.indexOfFirst { it.id == t.pageId }
+                if (idx < 0) {
+                    updatePages(pages + page)
+                } else {
+                    val old = pages[idx]
+                    updatePages(pages.take(idx) + page + pages.drop(idx + 1))
+                    dropFile(old)
+                    notify("Page ${idx + 1} remplacée")
+                }
+                scanTarget = ScanTarget.Append
+            }
+        }
+    }
+
+    /** « Terminer » : attend les derniers recadrages puis montre les pages pour vérifier. */
+    fun finishCamera() {
+        if (screen != Screen.Camera) return
+        val back = cameraReturn
+        viewModelScope.launch {
+            if (pendingCaptures > 0) {
+                busy = "Recadrage des dernières pages…"
+                captureMutex.withLock { }
+                busy = null
+            }
+            if (screen != Screen.Camera) return@launch
+            screen = when {
+                pages.isEmpty() -> Screen.Home
+                back is Screen.PageView -> Screen.PageView(back.index.coerceIn(0, pages.lastIndex))
+                else -> Screen.Editor
+            }
+            lastCapture = null
+            val n = capturedInSession
+            if (n > 1) notify("$n pages ajoutées")
+        }
     }
 
     fun onScanResult(uris: List<Uri>) {

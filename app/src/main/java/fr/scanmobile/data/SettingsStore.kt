@@ -13,6 +13,11 @@ class SettingsStore(context: Context) {
             ?: QualityMode.COULEUR
         set(value) = prefs.edit { putString("mode", value.name) }
 
+    /** Scanner maison : photo prise toute seule quand la feuille est stable. */
+    var autoCapture: Boolean
+        get() = prefs.getBoolean("autoCapture", false)
+        set(value) = prefs.edit { putBoolean("autoCapture", value) }
+
     /** Dernière appli choisie dans le menu de partage (proposée ensuite en un appui). */
     var lastTarget: ComponentName?
         get() = prefs.getString("lastTarget", null)?.let { ComponentName.unflattenFromString(it) }

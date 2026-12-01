@@ -65,6 +65,7 @@ fun App(vm: MainViewModel, onExit: () -> Unit) {
             is Screen.Crop -> CropScreen(vm, s.pageId)
             Screen.Export -> ExportScreen(vm, snackbar)
             is Screen.Preview -> PreviewScreen(vm, snackbar, s.itemId)
+            Screen.Camera -> CameraScreen(vm, snackbar)
         }
 
         vm.confirmEdit?.let { item ->

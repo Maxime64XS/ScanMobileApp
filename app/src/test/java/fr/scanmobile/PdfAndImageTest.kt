@@ -1,6 +1,7 @@
 package fr.scanmobile
 
 import fr.scanmobile.imaging.ImageOps
+import fr.scanmobile.imaging.QuadMath
 import fr.scanmobile.imaging.SheetDetector
 import fr.scanmobile.pdf.ImageKind
 import fr.scanmobile.pdf.PdfPageImage
@@ -114,6 +115,31 @@ class PdfAndImageTest {
         val h = 280
         val c = SheetDetector.detect(sheetOnTable(w, h, listOf(0f to 0f, 199f to 0f, 199f to 279f, 0f to 279f)), w, h)
         assertEquals(null, c)
+    }
+
+    @Test
+    fun rotatesCornersFromSensorToScreen() {
+        // Point en haut à gauche de l'image capteur (paysage) → en haut à droite une fois tournée de 90°
+        val sensor = floatArrayOf(0.1f, 0.2f, 0.9f, 0.2f, 0.9f, 0.8f, 0.1f, 0.8f)
+        val up = QuadMath.rotate(sensor, 90)
+        // Coins remis dans l'ordre haut-gauche, haut-droite, bas-droite, bas-gauche
+        assertEquals(0.2f, up[0], 1e-4f); assertEquals(0.1f, up[1], 1e-4f)
+        assertEquals(0.8f, up[2], 1e-4f); assertEquals(0.1f, up[3], 1e-4f)
+        assertEquals(0.8f, up[4], 1e-4f); assertEquals(0.9f, up[5], 1e-4f)
+        assertEquals(0.2f, up[6], 1e-4f); assertEquals(0.9f, up[7], 1e-4f)
+        val back = QuadMath.rotate(QuadMath.rotate(up, 270), 90)
+        assertTrue(QuadMath.maxShift(up, back) < 1e-4f)
+    }
+
+    @Test
+    fun detectsSheetFromLuminanceWhenItFillsMostOfTheFrame() {
+        val w = 200
+        val h = 260
+        val quad = listOf(3f to 2f, 196f to 4f, 197f to 257f, 2f to 256f)
+        val lum = ImageOps.luminance(sheetOnTable(w, h, quad))
+        val c = SheetDetector.detectLuminance(lum, w, h, maxArea = 0.98f)!!
+        assertEquals(3f / w, c[0], 0.03f)
+        assertEquals(257f / h, c[5], 0.03f)
     }
 
     @Test
